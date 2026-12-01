@@ -16,7 +16,6 @@ import {
 } from '../src/index.js';
 import { JsonStore } from './store.js';
 import { DeviceRegistry } from './devices.js';
-import { CompanyService } from './companies.js';
 import { PeopleService, loadDeviceSnapshot, deviceUserToPublic } from './people.js';
 import { ScheduleService, loadDeviceSchedules, DAY_KEYS, DEFAULT_SCHEDULE_ID } from './schedules.js';
 import { Router, HttpError, readJsonBody, sendJson, errorToResponse, serveStatic, checkBasicAuth } from './http.js';
@@ -34,15 +33,13 @@ export async function createApp({ dataDir, logger, deviceTimeout = 15000, auth }
   const deviceStore = new JsonStore(path.join(dataDir, 'devices.json'), { devices: [] });
   const peopleStore = new JsonStore(path.join(dataDir, 'people.json'), { people: [] });
   const scheduleStore = new JsonStore(path.join(dataDir, 'schedules.json'), { schedules: [] });
-  const companyStore = new JsonStore(path.join(dataDir, 'companies.json'), { companies: [] });
-  await Promise.all([deviceStore.load(), peopleStore.load(), scheduleStore.load(), companyStore.load()]);
+  await Promise.all([deviceStore.load(), peopleStore.load(), scheduleStore.load()]);
 
-  const companies = new CompanyService(companyStore);
-  const devices = new DeviceRegistry(deviceStore, { logger, timeout: deviceTimeout, companies });
+  const devices = new DeviceRegistry(deviceStore, { logger, timeout: deviceTimeout });
   const schedules = new ScheduleService(scheduleStore, devices);
   await schedules.ensureDefaults();
   const people = new PeopleService(peopleStore, devices, schedules);
-  const router = buildRouter(devices, people, schedules, companies);
+  const router = buildRouter(devices, people, schedules);
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -70,10 +67,10 @@ export async function createApp({ dataDir, logger, deviceTimeout = 15000, auth }
     }
   });
 
-  return { server, devices, people, schedules, companies };
+  return { server, devices, people, schedules };
 }
 
-function buildRouter(devices, people, schedules, companies) {
+function buildRouter(devices, people, schedules) {
   const r = new Router();
   const list = (v) => (Array.isArray(v) ? v.map(String) : []);
   const requireList = (v, what) => {
@@ -94,24 +91,8 @@ function buildRouter(devices, people, schedules, companies) {
 
   r.get('/api/cards/convert', ({ query }) => describeHex(query.get('hex')));
 
-  // ---- Empresas --------------------------------------------------------------
-  r.get('/api/companies', () =>
-    companies.list().map((c) => ({ ...c, deviceCount: devices.namesOfCompany(c.id).length })),
-  );
-  r.post('/api/companies', ({ body }) => companies.create(body));
-  r.put('/api/companies/:id', ({ params, body }) => companies.update(params.id, body));
-  r.delete('/api/companies/:id', async ({ params }) => {
-    await companies.remove(params.id, (id) => devices.namesOfCompany(id));
-  });
-  r.get('/api/companies/:id/devices', ({ params }) => devices.list({ companyId: companies.get(params.id).id }));
-
   // ---- Equipamentos ----------------------------------------------------------
-  // ?companyId=<id> (ou "none" para sem empresa) e ?search=<texto>
-  r.get('/api/devices', ({ query }) => {
-    const companyId = query.get('companyId') ?? '';
-    if (companyId && companyId !== 'none') companies.get(companyId);
-    return devices.list({ companyId, search: query.get('search') ?? '' });
-  });
+  r.get('/api/devices', () => devices.list());
   r.post('/api/devices', ({ body }) => devices.create(body));
   r.put('/api/devices/:id', ({ params, body }) => devices.update(params.id, body));
   r.delete('/api/devices/:id', async ({ params }) => {

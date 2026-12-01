@@ -10,37 +10,18 @@ import { HttpError } from './http.js';
 export class DeviceRegistry {
   /**
    * @param {import('./store.js').JsonStore} store  { devices: [] }
-   * @param {{logger?: any, timeout?: number, companies?: import('./companies.js').CompanyService}} [opts]
+   * @param {{logger?: any, timeout?: number}} [opts]
    */
-  constructor(store, { logger, timeout, companies } = {}) {
+  constructor(store, { logger, timeout } = {}) {
     this.store = store;
-    this.companies = companies;
     this.logger = logger;
     this.timeout = timeout;
     /** @type {Map<string, ControlIdClient>} */
     this.clients = new Map();
   }
 
-  /**
-   * @param {{companyId?: string|null, search?: string}} [filter]
-   *   companyId: '' ou undefined = todas; 'none' = sem empresa; outro = só daquela empresa
-   *   search: parte do nome, do endereço ou do nome/ID da empresa
-   */
-  list({ companyId, search } = {}) {
-    const term = String(search ?? '').trim().toLowerCase();
-    return this.store.data.devices
-      .filter((d) => {
-        if (!companyId) return true;
-        if (companyId === 'none') return !d.companyId;
-        return d.companyId === companyId;
-      })
-      .map((d) => this.toPublic(d))
-      .filter((d) => !term || [d.name, d.host, d.companyId, d.companyName].some((v) => v?.toLowerCase().includes(term)));
-  }
-
-  /** Nomes dos equipamentos vinculados à empresa. */
-  namesOfCompany(companyId) {
-    return this.store.data.devices.filter((d) => d.companyId === companyId).map((d) => d.name);
+  list() {
+    return this.store.data.devices.map((d) => this.toPublic(d));
   }
 
   get(id) {
@@ -56,8 +37,6 @@ export class DeviceRegistry {
       id: d.id,
       name: d.name,
       host: d.host,
-      companyId: d.companyId ?? null,
-      companyName: d.companyId ? (this.companies?.find(d.companyId)?.name ?? null) : null,
       login: d.login,
       hasPassword: Boolean(d.password),
       loggedIn: Boolean(client?.isLoggedIn),
@@ -65,8 +44,8 @@ export class DeviceRegistry {
     };
   }
 
-  async create({ name, host, login, password, companyId }) {
-    const device = validate({ id: randomUUID(), name, host, login, password, companyId: this.checkCompany(companyId) });
+  async create({ name, host, login, password }) {
+    const device = validate({ id: randomUUID(), name, host, login, password });
     await this.store.update((data) => data.devices.push(device));
     return this.toPublic(device);
   }
@@ -76,8 +55,6 @@ export class DeviceRegistry {
     const next = validate({
       ...current,
       ...pick(patch, ['name', 'host', 'login']),
-      // companyId ausente = manter; vazio/null = sem empresa
-      companyId: patch.companyId === undefined ? current.companyId : this.checkCompany(patch.companyId),
       // senha vazia na edição = manter a atual
       password: patch.password ? patch.password : current.password,
     });
@@ -86,14 +63,6 @@ export class DeviceRegistry {
       data.devices[data.devices.findIndex((d) => d.id === id)] = next;
     });
     return this.toPublic(next);
-  }
-
-  /** '' / null = sem empresa. Senão, a empresa precisa existir. */
-  checkCompany(companyId) {
-    const id = String(companyId ?? '').trim();
-    if (!id) return null;
-    if (!this.companies?.exists(id)) throw new HttpError(400, `Empresa ${id} não encontrada`);
-    return id;
   }
 
   async remove(id) {
@@ -159,7 +128,6 @@ function validate(d) {
     id: d.id,
     name,
     host,
-    ...(d.companyId ? { companyId: d.companyId } : {}),
     login: String(d.login ?? '').trim() || 'admin',
     password: d.password ? String(d.password) : 'admin',
     ...(d.lastLoginAt ? { lastLoginAt: d.lastLoginAt } : {}),

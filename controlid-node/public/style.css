@@ -119,8 +119,6 @@ button.small { padding: 3px 9px; font-size: 12px; }
   border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px;
 }
 .device .meta { color: var(--muted); font-size: 12px; }
-.company-tag { color: var(--text); font-weight: 600; }
-.company-tag.none { color: var(--muted); font-weight: 400; font-style: italic; }
 .badge { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; margin-left: 6px; }
 .badge.on { color: var(--ok); }
 .badge.off { color: var(--muted); }
