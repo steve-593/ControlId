@@ -6,6 +6,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { startMockDevice } from './mock-device.js';
 import { createApp } from '../server/app.js';
+import { credentialText } from '../server/people.js';
 import { ControlIdClient, describeOwner, hexToCardValue, describeHex, cardInputToValue, explainError, ControlIdError, ControlIdConnectionError, FaceEnrollError } from '../src/index.js';
 
 let dev, app, base, dataDir, deviceId;
@@ -334,4 +335,34 @@ test('dono do cartão sem matrícula no equipamento (cadastrado por outro sistem
   const person = (await call('GET', '/api/people')).body.find((p) => p.registration === '7002');
   assert.match(person.syncs[deviceId].error, /Outro Sistema \(sem matrícula no equipamento, ID \d+ no equipamento\)/);
   await call('DELETE', '/api/people/7002');
+});
+
+test('resultado mostra o cartão como foi cadastrado e o número gravado no equipamento', async () => {
+  const W = String(201 * 2 ** 32 + 4321);
+  await call('POST', '/api/people', { registration: '7003', name: 'Cartões', cards: [{ number: '201,4321', format: 'w26' }, { number: '1A2B3C', format: 'raw' }] });
+  let r = (await call('POST', '/api/sync', { registrations: ['7003'], deviceIds: [deviceId] })).body.results[0];
+  const [w26, hex] = r.report.credentials;
+  assert.equal(w26.display, '201,4321 (Wiegand 26)');
+  assert.equal(String(w26.value), W);
+  assert.equal(hex.display, '1A2B3C (Hex)');
+  assert.equal(credentialText(w26), `Cartão 201,4321 (Wiegand 26) – ${W}`);
+
+  // cartão retirado do cadastro: formato desconhecido, mostra as leituras possíveis
+  await call('PUT', '/api/people/7003', { registration: '7003', name: 'Cartões', cards: [{ number: '201,4321', format: 'w26' }] });
+  r = (await call('POST', '/api/sync', { registrations: ['7003'], deviceIds: [deviceId] })).body.results[0];
+  assert.equal(r.report.removed[0].display, 'hex 1A2B3C / área,código 0,1715004');
+
+  // duplicado com "Interromper": o cartão está no equipamento com outro usuário (criado por outro sistema)
+  const W2 = String(219 * 2 ** 32 + 100);
+  const client = new ControlIdClient({ host: dev.host, login: 'admin', password: 'admin' });
+  const [otherId] = await client.createObjects('users', [{ name: 'Dono no equipamento', registration: '' }]);
+  await client.createObjects('cards', [{ value: Number(W2), user_id: otherId }]);
+  await client.logout();
+  await call('POST', '/api/people', { registration: '7004', name: 'Outro', cards: [{ number: '219,100', format: 'w26' }] });
+  r = (await call('POST', '/api/sync', { registrations: ['7004'], deviceIds: [deviceId], onDuplicate: 'throw' })).body.results[0];
+  assert.ok(r.error.startsWith(`Cartão 219,100 (Wiegand 26) – ${W2} já está cadastrado no equipamento para Dono no equipamento (sem matrícula`), r.error);
+
+  await call('POST', '/api/unsync', { registrations: ['7003', '7004'], deviceIds: [deviceId] });
+  await call('DELETE', '/api/people/7003');
+  await call('DELETE', '/api/people/7004');
 });

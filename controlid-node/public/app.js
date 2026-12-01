@@ -477,6 +477,18 @@ function ownerHtml(o) {
   return `<strong>${esc(o.name || '(sem nome)')}</strong> (${registration}${id})`;
 }
 
+const CREDENTIAL_LABELS = { cards: 'Cartão', qrcodes: 'QR Code', uhf_tags: 'Tag UHF', pins: 'PIN' };
+
+/**
+ * Credencial no resultado (igual a credentialText em server/people.js):
+ * cartão como foi cadastrado e, depois do traço, o número que o equipamento grava.
+ */
+function credentialText(c) {
+  const label = CREDENTIAL_LABELS[c.object] ?? c.object;
+  const value = c.object === 'pins' ? '****' : String(c.value);
+  return c.display ? `${label} ${c.display} – ${value}` : `${label} ${value}`;
+}
+
 const deviceName = (id) => state.devices.find((d) => d.id === id)?.name ?? id;
 const personName = (reg) => state.people.find((p) => p.registration === reg)?.name ?? reg;
 
@@ -489,9 +501,9 @@ function renderSyncResults(results, title) {
     const lines = rep.credentials.map((c) => {
       const label = { created: 'gravado', already_owned: 'já estava', duplicate: 'JÁ PERTENCE A OUTRO', transferred: 'transferido', updated: 'atualizado' }[c.status] ?? c.status;
       const owner = c.owner ? ` — ${ownerLabel(c.owner)}` : '';
-      return `<div class="mono">${esc(c.object)} ${esc(c.object === 'pins' ? '****' : c.value)}: ${label}${esc(owner)}</div>`;
+      return `<div class="mono">${esc(credentialText(c))}: ${label}${esc(owner)}</div>`;
     });
-    for (const x of rep.removed ?? []) lines.push(`<div class="mono">${esc(x.object)} ${esc(x.object === 'pins' ? '****' : x.value)}: removido</div>`);
+    for (const x of rep.removed ?? []) lines.push(`<div class="mono">${esc(credentialText(x))}: removido</div>`);
     if (rep.face) {
       lines.push(`<div>foto: ${rep.face.status === 'created' ? 'gravada' : errorHtml(rep.face.message ?? rep.face.status, rep.face.detail)}</div>`);
     }

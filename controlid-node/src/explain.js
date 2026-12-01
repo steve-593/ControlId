@@ -77,9 +77,11 @@ const ownerText = describeOwner;
 function explainDuplicateCredential(err) {
   const o = err.owner;
   const label = CREDENTIAL_LABELS[o.object] ?? o.object;
-  const value = o.object === 'pins' ? '****' : o.value;
+  const value = o.object === 'pins' ? '****' : String(o.value);
+  // err.display: o número como foi cadastrado (ex.: "201,4321 (Wiegand 26)"), quando quem chama informa
+  const shown = err.display ? `${err.display} – ${value}` : value;
   return {
-    message: `${label} ${value} já está cadastrado no equipamento para ${ownerText(o)}. ` +
+    message: `${label} ${shown} já está cadastrado no equipamento para ${ownerText(o)}. ` +
       'Escolha "Transferir para este usuário" para movê-lo ou corrija o cadastro.',
     detail: deviceErrorDetail(err.cause ?? err),
     known: true,

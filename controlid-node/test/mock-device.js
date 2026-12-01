@@ -95,7 +95,8 @@ export function startMockDevice({ login = 'admin', password = 'admin', duplicate
           continue;
         }
         if (b.object === 'pins' && table.some((r) => r.user_id === v.user_id)) return send(400, { error: 'UNIQUE constraint failed: pins.user_id' });
-        if (b.object === 'users' && table.some((r) => r.registration === v.registration)) return send(400, { error: 'UNIQUE constraint failed: users.registration' });
+        // como no equipamento real: matrícula vazia pode repetir (usuários de outros sistemas)
+        if (b.object === 'users' && v.registration && table.some((r) => r.registration === v.registration)) return send(400, { error: 'UNIQUE constraint failed: users.registration' });
         const id = ++seq[b.object];
         table.push({ ...v, id });
         ids.push(id);

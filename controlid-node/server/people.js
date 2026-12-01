@@ -3,7 +3,16 @@
  * tags UHF, QR Codes, PIN e foto) e a sincronização com os equipamentos.
  */
 
-import { cardInputToValue, CARD_FORMATS, describeCardValue, OnDuplicate, explainError, describeOwner } from '../src/index.js';
+import {
+  cardInputToValue,
+  CARD_FORMATS,
+  CREDENTIAL_LABELS,
+  describeCardValue,
+  DuplicateCredentialError,
+  OnDuplicate,
+  explainError,
+  describeOwner,
+} from '../src/index.js';
 import { sameInt, toInt64 } from '../src/json.js';
 import { HttpError } from './http.js';
 import { DEFAULT_SCHEDULE_ID, syncScheduleToDevice, assignUserSchedule } from './schedules.js';
@@ -239,15 +248,23 @@ export class PeopleService {
  * no cadastro local, deixando o equipamento igual ao cadastro.
  */
 export async function syncOne(client, person, { onDuplicate, prune, ensureSchedule, managedNames, schedule }) {
-  const report = await client.exportUser({
-    user: { registration: person.registration, name: person.name },
-    cards: person.cards.map((c) => toInt64(c.value)),
-    uhfTags: person.uhfTags,
-    qrcodes: person.qrcodes,
-    pin: person.pin || undefined,
-    face: person.face ? Buffer.from(person.face, 'base64') : undefined,
-    onDuplicate,
-  });
+  let report;
+  try {
+    report = await client.exportUser({
+      user: { registration: person.registration, name: person.name },
+      cards: person.cards.map((c) => toInt64(c.value)),
+      uhfTags: person.uhfTags,
+      qrcodes: person.qrcodes,
+      pin: person.pin || undefined,
+      face: person.face ? Buffer.from(person.face, 'base64') : undefined,
+      onDuplicate,
+    });
+  } catch (err) {
+    // "Interromper": a mensagem do cartão duplicado também mostra o número como foi cadastrado
+    if (err instanceof DuplicateCredentialError && err.owner?.object === 'cards') err.display = cardDisplay(err.owner.value, person);
+    throw err;
+  }
+  for (const c of report.credentials) if (c.object === 'cards') c.display = cardDisplay(c.value, person);
 
   report.removed = [];
   if (prune) {
@@ -262,7 +279,7 @@ export async function syncOne(client, person, { onDuplicate, prune, ensureSchedu
       for (const row of rows) {
         if (keep[object](row.value)) continue;
         await client.destroyObjects(object, { id: toInt64(row.id) });
-        report.removed.push({ object, value: row.value });
+        report.removed.push({ object, value: row.value, ...(object === 'cards' ? { display: cardDisplay(row.value, person) } : {}) });
       }
     }
   }
@@ -374,11 +391,37 @@ function summarize(report) {
   if (!report) return null;
   const parts = [];
   if (report.duplicates?.length) {
-    parts.push(...report.duplicates.map((d) => `${d.object} ${d.value} pertence a ${describeOwner(d.owner)}`));
+    parts.push(...report.duplicates.map((d) => `${credentialText(d)} pertence a ${describeOwner(d.owner)}`));
   }
   if (report.face && report.face.status !== 'created') parts.push(`foto: ${report.face.message ?? report.face.status}`);
   if (report.schedule?.status === 'error') parts.push(`horário ${report.schedule.name}: ${report.schedule.message}`);
   return parts.join('; ') || null;
+}
+
+/**
+ * Cartão como foi cadastrado, para o técnico reconhecer: "201,4321 (Wiegand 26)".
+ * Cartão que não está no cadastro (removido do equipamento) não tem formato conhecido:
+ * mostra as leituras possíveis, "hex 7BB26E / área,código 0,8106606".
+ */
+export function cardDisplay(value, person) {
+  const card = person?.cards?.find((c) => sameInt(c.value, value));
+  if (card) {
+    const format = card.format ?? 'raw';
+    return `${card.number ?? card.hex} (${CARD_FORMATS[format] ?? format})`;
+  }
+  try {
+    const d = describeCardValue(value);
+    return `hex ${d.hex} / área,código ${d.wiegand}`;
+  } catch {
+    return null;
+  }
+}
+
+/** "Cartão 201,4321 (Wiegand 26) – 863288430817"; outras credenciais: "QR Code abc". */
+export function credentialText(c) {
+  const label = CREDENTIAL_LABELS[c.object] ?? c.object;
+  const value = c.object === 'pins' ? '****' : String(c.value);
+  return c.display ? `${label} ${c.display} – ${value}` : `${label} ${value}`;
 }
 
 /** Campos de erro dos resultados: mensagem da tratativa, detalhe do módulo e se há tratativa. */
