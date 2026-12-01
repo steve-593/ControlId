@@ -1,0 +1,118 @@
+/**
+ * Simulador mínimo de um equipamento Control iD para testes, sem hardware.
+ * Implementa login/logout/sessão, CRUD de objetos com unicidade de `value`
+ * e user_set_image com detecção de rosto duplicado (code 3).
+ *
+ * `duplicateErrorFormat` permite simular formatos de erro diferentes, já que a
+ * documentação não define qual o firmware devolve.
+ */
+import http from 'node:http';
+import { parse, stringify, sameInt } from '../src/json.js';
+
+export const DUPLICATE_FORMATS = {
+  cardValueUnique: [400, { error: 'Card value UNIQUE' }],
+  sqlite: [400, { error: 'UNIQUE constraint failed: cards.value' }],
+  plain500: [500, 'Internal Server Error'],
+  errorObject200: [200, { error: { code: 12, message: 'constraint' } }],
+  errorsArray: [400, { errors: [{ code: 3, message: 'x' }] }],
+};
+
+export function startMockDevice({ login = 'admin', password = 'admin', duplicateErrorFormat = 'cardValueUnique' } = {}) {
+  const sessions = new Set();
+  const db = { users: [], cards: [], qrcodes: [], uhf_tags: [], pins: [] };
+  const faces = new Map(); // conteúdo da imagem -> user_id
+  const seq = { users: 0, cards: 0, qrcodes: 0, uhf_tags: 0, pins: 0 };
+  const state = { duplicateErrorFormat, calls: [] };
+
+  const matches = (row, where = {}) =>
+    Object.entries(where).every(([k, v]) => (typeof v === 'object' && v !== null && !(typeof v === 'bigint') ? true : sameInt(row[k], v) || row[k] === v));
+
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const raw = Buffer.concat(chunks);
+    const url = new URL(req.url, 'http://x');
+    const ep = url.pathname.slice(1);
+    state.calls.push(ep);
+
+    const send = (code, body) => {
+      res.writeHead(code, { 'Content-Type': typeof body === 'string' ? 'text/plain' : 'application/json' });
+      res.end(typeof body === 'string' ? body : stringify(body));
+    };
+
+    if (ep === 'login.fcgi') {
+      const b = parse(raw.toString());
+      if (b.login !== login || b.password !== password) return send(401, { error: 'Invalid login or password' });
+      const s = Math.random().toString(36).slice(2);
+      sessions.add(s);
+      return send(200, { session: s });
+    }
+    if (ep === 'session_is_valid.fcgi') return send(200, { session_is_valid: sessions.has(url.searchParams.get('session')) });
+    if (!sessions.has(url.searchParams.get('session'))) return send(401, { error: 'Invalid session' });
+    if (ep === 'logout.fcgi') {
+      sessions.delete(url.searchParams.get('session'));
+      return send(200, {});
+    }
+
+    if (ep === 'user_set_image.fcgi') {
+      const userId = Number(url.searchParams.get('user_id'));
+      const match = url.searchParams.get('match') === '1';
+      const key = raw.toString('base64');
+      if (raw.length < 4) return send(200, { success: false, errors: [{ code: 2, message: 'Face not detected' }] });
+      const owner = faces.get(key);
+      if (match && owner !== undefined && owner !== userId) {
+        return send(200, { user_id: userId, success: false, errors: [{ code: 3, message: 'Face exists', info: { match_user_id: owner, match_score: 9000 } }] });
+      }
+      faces.set(key, userId);
+      return send(200, { user_id: userId, success: true, scores: {} });
+    }
+    if (ep === 'user_destroy_image.fcgi') return send(200, {});
+    if (ep === 'execute_actions.fcgi') return send(200, {});
+
+    const b = parse(raw.toString() || '{}');
+    const table = db[b.object];
+    if (!table) return send(400, { error: `Invalid object ${b.object}` });
+    const where = b.where?.[b.object];
+
+    if (ep === 'create_objects.fcgi') {
+      const ids = [];
+      for (const v of b.values) {
+        if ('value' in v && table.some((r) => sameInt(r.value, v.value) || r.value === v.value)) {
+          const [code, body] = DUPLICATE_FORMATS[state.duplicateErrorFormat];
+          return send(code, body);
+        }
+        if ('user_id' in v && !db.users.some((u) => sameInt(u.id, v.user_id))) return send(400, { error: 'FOREIGN KEY constraint failed' });
+        if (b.object === 'pins' && table.some((r) => r.user_id === v.user_id)) return send(400, { error: 'UNIQUE constraint failed: pins.user_id' });
+        if (b.object === 'users' && table.some((r) => r.registration === v.registration)) return send(400, { error: 'UNIQUE constraint failed: users.registration' });
+        const id = ++seq[b.object];
+        table.push({ ...v, id });
+        ids.push(id);
+      }
+      return send(200, { ids });
+    }
+    if (ep === 'load_objects.fcgi') {
+      let rows = table.filter((r) => matches(r, where));
+      if (b.offset) rows = rows.slice(b.offset);
+      if (b.limit) rows = rows.slice(0, b.limit);
+      return send(200, { [b.object]: rows });
+    }
+    if (ep === 'modify_objects.fcgi') {
+      let changes = 0;
+      for (const r of table) if (matches(r, where)) { Object.assign(r, b.values); changes++; }
+      return send(200, { changes });
+    }
+    if (ep === 'destroy_objects.fcgi') {
+      const before = table.length;
+      db[b.object] = table.filter((r) => !matches(r, where));
+      return send(200, { changes: before - db[b.object].length });
+    }
+    return send(404, { error: 'not found' });
+  });
+
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      resolve({ host: `127.0.0.1:${port}`, db, sessions, faces, state, close: () => new Promise((r) => server.close(r)) });
+    });
+  });
+}

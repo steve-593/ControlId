@@ -1,0 +1,17 @@
+{
+  "name": "controlid-access",
+  "version": "2.0.0",
+  "description": "Integração web com a Access API da Control iD (iDFace, iDFlex, iDAccess...): login/logout, sincronização de usuários, cartões RFID em hexadecimal, tags UHF, PIN e foto",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": "./src/index.js",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test test/client.test.js test/web.test.js",
+    "example": "node examples/exportar-usuario.js"
+  },
+  "license": "MIT"
+}

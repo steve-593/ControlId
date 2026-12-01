@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Control iD · Integração</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>Control iD <span>Integração</span></h1>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="devices" aria-selected="true">Equipamentos</button>
+      <button role="tab" data-tab="people">Usuários</button>
+      <button role="tab" data-tab="device-users">Consulta no equipamento</button>
+      <button role="tab" data-tab="converter">Conversor de cartão</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- ================= Equipamentos ================= -->
+    <section id="tab-devices" class="tab active">
+      <div class="grid-2">
+        <form id="device-form" class="card">
+          <h2 id="device-form-title">Novo equipamento</h2>
+          <input type="hidden" name="id">
+          <label>Nome <input name="name" required placeholder="Portaria principal"></label>
+          <label>Endereço (IP ou URL) <input name="host" required placeholder="192.168.0.129"></label>
+          <div class="row">
+            <label>Usuário <input name="login" placeholder="admin"></label>
+            <label>Senha <input name="password" type="password" placeholder="admin" autocomplete="new-password"></label>
+          </div>
+          <p class="hint" id="device-pass-hint" hidden>Deixe a senha em branco para manter a atual.</p>
+          <div class="actions">
+            <button type="submit" class="primary">Salvar</button>
+            <button type="button" id="device-cancel" class="ghost" hidden>Cancelar</button>
+          </div>
+        </form>
+
+        <div class="card">
+          <h2>Equipamentos cadastrados</h2>
+          <div id="device-list" class="list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= Usuários (cadastro local) ================= -->
+    <section id="tab-people" class="tab">
+      <div class="grid-2">
+        <form id="person-form" class="card">
+          <h2 id="person-form-title">Novo usuário</h2>
+          <input type="hidden" name="original">
+          <div class="row">
+            <label class="w-small">Matrícula <input name="registration" required inputmode="numeric" pattern="\d+"></label>
+            <label>Nome <input name="name" required></label>
+          </div>
+
+          <fieldset>
+            <legend>Cartões RFID</legend>
+            <p class="hint">Hex: número hexadecimal. Wiegand: área,código em decimal, como impresso no cartão.</p>
+            <div id="cards"></div>
+            <button type="button" class="ghost small" id="add-card">+ Cartão</button>
+          </fieldset>
+
+          <fieldset>
+            <legend>Tags UHF (EPC em hex)</legend>
+            <div id="uhf"></div>
+            <button type="button" class="ghost small" id="add-uhf">+ Tag UHF</button>
+          </fieldset>
+
+          <fieldset>
+            <legend>Outras credenciais</legend>
+            <div class="row">
+              <label class="w-small">PIN <input name="pin" inputmode="numeric" pattern="\d*" autocomplete="off"></label>
+              <label>QR Codes (um por linha) <textarea name="qrcodes" rows="2"></textarea></label>
+            </div>
+            <div class="row face-row">
+              <label>Foto (JPG/PNG &lt; 2 MB) <input type="file" name="face" accept="image/jpeg,image/png"></label>
+              <img id="face-preview" alt="" hidden>
+              <label class="check" id="face-remove-wrap" hidden><input type="checkbox" name="faceRemove"> remover foto</label>
+            </div>
+          </fieldset>
+
+          <div class="actions">
+            <button type="submit" class="primary">Salvar</button>
+            <button type="button" id="person-cancel" class="ghost" hidden>Cancelar</button>
+          </div>
+        </form>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Usuários a exportar</h2>
+            <input id="people-search" type="search" placeholder="Buscar nome, matrícula ou cartão">
+          </div>
+
+          <div class="sync-box">
+            <div>
+              <strong>Equipamentos de destino</strong>
+              <div id="sync-devices" class="chips"></div>
+            </div>
+            <div class="row">
+              <label>Cartão já de outro usuário
+                <select id="sync-dup">
+                  <option value="report">Avisar e continuar</option>
+                  <option value="transfer">Transferir para este usuário</option>
+                  <option value="throw">Interromper</option>
+                </select>
+              </label>
+              <label class="check"><input type="checkbox" id="sync-prune" checked> remover do equipamento credenciais que não estão no cadastro</label>
+            </div>
+            <div class="actions">
+              <button type="button" class="primary" id="sync-btn">Sincronizar selecionados</button>
+              <button type="button" class="danger ghost" id="unsync-btn">Remover dos equipamentos</button>
+            </div>
+          </div>
+
+          <table class="table">
+            <thead>
+              <tr>
+                <th><input type="checkbox" id="people-all" aria-label="Selecionar todos"></th>
+                <th>Matrícula</th><th>Nome</th><th>Credenciais</th><th>Sincronização</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="people-list"></tbody>
+          </table>
+          <div id="sync-result"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= Consulta no equipamento ================= -->
+    <section id="tab-device-users" class="tab">
+      <div class="card">
+        <div class="card-head">
+          <h2>Usuários no equipamento</h2>
+          <div class="row tight">
+            <select id="du-device"></select>
+            <input id="du-search" type="search" placeholder="Nome, matrícula, cartão (hex/decimal)">
+            <button type="button" id="du-load" class="primary">Carregar</button>
+            <button type="button" id="du-import" class="ghost">Importar para o cadastro</button>
+          </div>
+        </div>
+
+        <form id="owner-form" class="row tight owner-form">
+          <strong>Quem tem este cartão?</strong>
+          <select name="format" class="card-format" aria-label="Tipo do cartão"></select>
+          <input name="number" required aria-label="Número do cartão">
+          <button type="submit" class="ghost">Consultar</button>
+          <span id="owner-result"></span>
+        </form>
+
+        <p id="du-info" class="hint"></p>
+        <table class="table">
+          <thead><tr><th>ID</th><th>Matrícula</th><th>Nome</th><th>Cartões (hex · área,código)</th><th>UHF / QR / PIN</th><th></th></tr></thead>
+          <tbody id="du-list"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ================= Conversor ================= -->
+    <section id="tab-converter" class="tab">
+      <div class="card narrow">
+        <h2>Conversor de cartão hexadecimal</h2>
+        <p class="hint">O mesmo hex pode virar números diferentes no equipamento, conforme o formato. Compare com o número
+          que o equipamento mostra ao aproximar o cartão (Menu › Usuários) e use o formato que bate.</p>
+        <label>Hexadecimal <input id="conv-hex" placeholder="ex.: 7B B26E ou 0x007BB26E" autocomplete="off"></label>
+        <table class="table">
+          <thead><tr><th>Leitura do hex</th><th>Valor na API</th><th>Área,código</th></tr></thead>
+          <tbody id="conv-out"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div id="toasts" aria-live="polite"></div>
+
+  <template id="card-row">
+    <div class="card-row">
+      <select class="card-format" aria-label="Tipo do cartão"></select>
+      <input class="card-number" autocomplete="off" aria-label="Número do cartão">
+      <button type="button" class="ghost small remove" aria-label="Remover cartão">✕</button>
+      <span class="card-preview hint"></span>
+    </div>
+  </template>
+  <template id="uhf-row">
+    <div class="row tight cred-row">
+      <input class="uhf-hex" placeholder="EPC (ex.: E2000017221101441890ABCD)" autocomplete="off">
+      <button type="button" class="ghost small remove" aria-label="Remover">✕</button>
+    </div>
+  </template>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
