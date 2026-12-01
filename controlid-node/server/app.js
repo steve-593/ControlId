@@ -17,6 +17,7 @@ import {
 import { JsonStore } from './store.js';
 import { DeviceRegistry } from './devices.js';
 import { PeopleService, loadDeviceSnapshot, deviceUserToPublic } from './people.js';
+import { ScheduleService, loadDeviceSchedules, DAY_KEYS, DEFAULT_SCHEDULE_ID } from './schedules.js';
 import { Router, HttpError, readJsonBody, sendJson, errorToResponse, serveStatic, checkBasicAuth } from './http.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -31,11 +32,14 @@ const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 export async function createApp({ dataDir, logger, deviceTimeout = 15000, auth } = {}) {
   const deviceStore = new JsonStore(path.join(dataDir, 'devices.json'), { devices: [] });
   const peopleStore = new JsonStore(path.join(dataDir, 'people.json'), { people: [] });
-  await Promise.all([deviceStore.load(), peopleStore.load()]);
+  const scheduleStore = new JsonStore(path.join(dataDir, 'schedules.json'), { schedules: [] });
+  await Promise.all([deviceStore.load(), peopleStore.load(), scheduleStore.load()]);
 
   const devices = new DeviceRegistry(deviceStore, { logger, timeout: deviceTimeout });
-  const people = new PeopleService(peopleStore, devices);
-  const router = buildRouter(devices, people);
+  const schedules = new ScheduleService(scheduleStore, devices);
+  await schedules.ensureDefaults();
+  const people = new PeopleService(peopleStore, devices, schedules);
+  const router = buildRouter(devices, people, schedules);
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -63,10 +67,10 @@ export async function createApp({ dataDir, logger, deviceTimeout = 15000, auth }
     }
   });
 
-  return { server, devices, people };
+  return { server, devices, people, schedules };
 }
 
-function buildRouter(devices, people) {
+function buildRouter(devices, people, schedules) {
   const r = new Router();
   const list = (v) => (Array.isArray(v) ? v.map(String) : []);
   const requireList = (v, what) => {
@@ -81,6 +85,8 @@ function buildRouter(devices, people) {
     cardFormatExamples: CARD_FORMAT_EXAMPLES,
     hexInterpretations: HEX_INTERPRETATIONS,
     onDuplicate: Object.values(OnDuplicate),
+    dayKeys: DAY_KEYS,
+    defaultScheduleId: DEFAULT_SCHEDULE_ID,
   }));
 
   r.get('/api/cards/convert', ({ query }) => describeHex(query.get('hex')));
@@ -124,6 +130,19 @@ function buildRouter(devices, people) {
   });
 
   r.post('/api/devices/:id/import', ({ params }) => people.importFromDevice(params.id));
+
+  r.get('/api/devices/:id/schedules', ({ params }) => loadDeviceSchedules(devices.client(params.id)));
+
+  // ---- Horários --------------------------------------------------------------
+  r.get('/api/schedules', () => schedules.list());
+  r.post('/api/schedules', ({ body }) => schedules.save(body));
+  r.put('/api/schedules/:id', ({ params, body }) => schedules.save(body, params.id));
+  r.delete('/api/schedules/:id', async ({ params }) => {
+    await schedules.remove(params.id, (id) => people.usingSchedule(id));
+  });
+  r.post('/api/schedules/sync', async ({ body }) => ({
+    results: await schedules.sync(requireList(body.scheduleIds, 'horário'), requireList(body.deviceIds, 'equipamento')),
+  }));
 
   // ---- Pessoas (cadastro local) ----------------------------------------------
   r.get('/api/people', () => people.list());

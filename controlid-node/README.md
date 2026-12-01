@@ -4,7 +4,8 @@ Interface web e API para cadastrar usuários e exportá-los para equipamentos Co
 iDAccess…) pela **Access API**. Sem dependências externas: só Node.js 18.17 ou superior.
 
 - **Equipamentos**: cadastro (IP, usuário, senha), **login**, **logout**, verificação da sessão, abrir porta
-- **Usuários**: matrícula, nome, **cartões RFID em hexadecimal**, tags UHF (EPC), QR Codes, PIN e foto
+- **Usuários**: matrícula, nome, horário de acesso, **cartões RFID** (hex ou Wiegand), tags UHF (EPC), QR Codes, PIN e foto
+- **Horários**: criação e sincronização, com os padrões **24 horas** e **Sem acesso** já cadastrados
 - **Sincronização** de um ou vários usuários com um ou vários equipamentos, deixando o equipamento igual ao cadastro
 - **Cartão de outro usuário**: mostra quem é o dono no equipamento (avisar, transferir ou interromper)
 - **Consulta no equipamento**: lista usuários e cartões, procura o dono de um cartão, importa para o cadastro, exclui
@@ -22,7 +23,7 @@ Abra http://127.0.0.1:3000.
 |------------------|-------------|-------------------------------------------------------------------|
 | `PORT`           | `3000`      | porta da interface                                                |
 | `HOST`           | `127.0.0.1` | use `0.0.0.0` para acessar de outras máquinas                     |
-| `DATA_DIR`       | `./data`    | onde ficam `devices.json` e `people.json`                         |
+| `DATA_DIR`       | `./data`    | onde ficam `devices.json`, `people.json` e `schedules.json`       |
 | `APP_USER`       | `admin`     | usuário da autenticação básica da interface                       |
 | `APP_PASSWORD`   | (vazio)     | senha da interface; **vazio = sem senha**. Defina ao usar `HOST=0.0.0.0` |
 | `DEVICE_TIMEOUT` | `15000`     | tempo máximo (ms) de cada requisição ao equipamento               |
@@ -36,13 +37,41 @@ Abra http://127.0.0.1:3000.
 1. **Equipamentos**: cadastre o equipamento e clique em **Login**. O sistema mantém a sessão aberta até o **Logout**
    (se ela expirar, o login é refeito sozinho na próxima operação). Ao parar o servidor (Ctrl+C), todas as sessões
    são encerradas.
-2. **Usuários**: informe matrícula e nome. Em cada cartão, escolha o tipo (Hex ou Wiegand) e digite o número. Embaixo
+2. **Horários** (opcional): crie os horários além dos padrões.
+3. **Usuários**: informe matrícula, nome e horário de acesso (padrão: 24 horas). Em cada cartão, escolha o tipo (Hex ou Wiegand) e digite o número. Embaixo
    aparece o número que será gravado no equipamento.
-3. Marque os usuários na lista, marque os equipamentos de destino e clique em **Sincronizar selecionados**. O resultado
+4. Marque os usuários na lista, marque os equipamentos de destino e clique em **Sincronizar selecionados**. O resultado
    mostra o que foi gravado, o que já estava e quais cartões pertencem a outro usuário (com nome e matrícula do dono).
 
 Com a opção **remover do equipamento credenciais que não estão no cadastro** (padrão), um cartão retirado do cadastro
 também é retirado do usuário no equipamento.
+
+## Horários de acesso
+
+Dois horários vêm cadastrados e não podem ser alterados nem excluídos:
+
+| Horário        | Intervalos                                   | Efeito                         |
+|----------------|----------------------------------------------|--------------------------------|
+| **24 horas**   | 00:00–23:59, todos os dias e feriados 1 a 3  | acesso livre (padrão dos usuários) |
+| **Sem acesso** | nenhum                                       | nunca libera                   |
+
+Um horário tem um ou mais intervalos (início, fim, dias da semana e tipos de feriado 1–3). O fim inclui o minuto
+inteiro: `18:00` libera até 18:00:59.
+
+**Como fica no equipamento** (documentação: *Cadastrar usuários e suas regras* e *Lista de Objetos*). Cada horário vira
+um `time_zones` com seus `time_spans`, e uma regra de acesso de permissão (`access_rules`, `type: 1`) **com o mesmo
+nome**, ligada ao horário (`access_rule_time_zones`) e a todas as portas do equipamento (`portal_access_rules`). Ao
+sincronizar um usuário, ele recebe a regra do horário dele (`user_access_rules`).
+
+- O **nome** é a chave entre o cadastro e o equipamento. Se o equipamento já tiver um horário ou uma regra com o mesmo
+  nome, eles são reaproveitados e os intervalos são substituídos pelos do cadastro.
+- Ao trocar o horário de um usuário, a regra anterior sai **somente se for de um horário deste cadastro**. Regras
+  criadas no equipamento ou por outro sistema continuam no usuário.
+- **Sem acesso** funciona porque a regra não tem nenhum intervalo. Se o usuário tiver outra regra de permissão (direta
+  ou por grupo, criada fora deste sistema), essa outra regra ainda libera o acesso.
+- Excluir um horário do cadastro não apaga nada do equipamento. Um horário em uso por algum usuário não pode ser
+  excluído.
+- Os feriados em si (`holidays`) são cadastrados no equipamento. Aqui só se marca se o intervalo vale nos tipos 1, 2 e 3.
 
 ## Tipo do cartão RFID
 
@@ -81,6 +110,12 @@ Todas as respostas são JSON. Números de cartão vão como string (evita perda 
 | GET    | `/api/devices/:id/card-owner?number=&format=` | quem tem o cartão no equipamento                     |
 | POST   | `/api/devices/:id/open-door`           | `{door}`                                                    |
 | POST   | `/api/devices/:id/import`              | traz os usuários do equipamento para o cadastro local       |
+| GET    | `/api/devices/:id/schedules`           | horários existentes no equipamento, com intervalos          |
+| GET    | `/api/schedules`                       | horários do cadastro (os padrões têm `builtin: true`)       |
+| POST   | `/api/schedules`                       | `{name, spans: [{start:"08:00", end:"18:00", mon:true, …}]}` |
+| PUT    | `/api/schedules/:id`                   | altera (padrões não podem ser alterados)                    |
+| DELETE | `/api/schedules/:id`                   | exclui do cadastro (não pode estar em uso)                  |
+| POST   | `/api/schedules/sync`                  | `{scheduleIds[], deviceIds[]}` envia só os horários         |
 | GET    | `/api/people`                          | cadastro local                                              |
 | POST   | `/api/people`                          | cria/atualiza pela matrícula (ver corpo abaixo)             |
 | PUT    | `/api/people/:matricula`               | atualiza (permite trocar a matrícula)                       |
@@ -95,6 +130,7 @@ Corpo de `/api/people`:
 {
   "registration": "1001",
   "name": "Maria Souza",
+  "scheduleId": "24h",
   "cards": [{ "number": "123,45678", "format": "w26" }, { "number": "04A2B3C4", "format": "raw" }],
   "uhfTags": ["E2000017221101441890ABCD"],
   "qrcodes": ["ABC123"],

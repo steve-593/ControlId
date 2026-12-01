@@ -1,11 +1,12 @@
 /**
- * Cadastro local das pessoas a exportar (matrícula, nome, cartões em hex,
+ * Cadastro local das pessoas a exportar (matrícula, nome, horário, cartões,
  * tags UHF, QR Codes, PIN e foto) e a sincronização com os equipamentos.
  */
 
 import { cardInputToValue, CARD_FORMATS, describeCardValue, OnDuplicate } from '../src/index.js';
 import { sameInt, toInt64 } from '../src/json.js';
 import { HttpError } from './http.js';
+import { DEFAULT_SCHEDULE_ID, syncScheduleToDevice, assignUserSchedule } from './schedules.js';
 
 const MAX_FACE_BYTES = 2 * 1024 * 1024;
 
@@ -13,10 +14,17 @@ export class PeopleService {
   /**
    * @param {import('./store.js').JsonStore} store  { people: [] }
    * @param {import('./devices.js').DeviceRegistry} devices
+   * @param {import('./schedules.js').ScheduleService} schedules
    */
-  constructor(store, devices) {
+  constructor(store, devices, schedules) {
     this.store = store;
     this.devices = devices;
+    this.schedules = schedules;
+  }
+
+  /** Matrículas que usam o horário. */
+  usingSchedule(scheduleId) {
+    return this.store.data.people.filter((p) => scheduleOf(p) === scheduleId).map((p) => p.registration);
   }
 
   list() {
@@ -46,6 +54,9 @@ export class PeopleService {
 
     // foto: undefined = manter a atual, null = remover
     if (input.face === undefined) person.face = existing?.face ?? null;
+
+    person.scheduleId = String(input.scheduleId || existing?.scheduleId || DEFAULT_SCHEDULE_ID);
+    if (!this.schedules.find(person.scheduleId)) throw new HttpError(400, `Horário ${person.scheduleId} não existe`);
 
     const now = new Date().toISOString();
     const saved = { ...person, createdAt: existing?.createdAt ?? now, updatedAt: now, syncs: existing?.syncs ?? {} };
@@ -101,14 +112,32 @@ export class PeopleService {
     if (!Object.values(OnDuplicate).includes(onDuplicate)) throw new HttpError(400, `onDuplicate inválido: ${onDuplicate}`);
     const people = registrations.map((r) => this.get(r));
     deviceIds.forEach((id) => this.devices.get(id));
+    const managedNames = this.schedules.list().map((s) => s.name);
+    const scheduleResults = [];
 
     // equipamentos em paralelo, pessoas em sequência dentro de cada equipamento
     const perDevice = await Promise.all(
       deviceIds.map(async (deviceId) => {
         const client = this.devices.client(deviceId);
+        // cada horário é enviado uma vez por equipamento, antes do primeiro usuário que o usa
+        const scheduleCache = new Map();
+        const ensureSchedule = (scheduleId) => {
+          if (!scheduleCache.has(scheduleId)) {
+            const schedule = this.schedules.get(scheduleId);
+            const run = syncScheduleToDevice(client, schedule);
+            scheduleCache.set(scheduleId, run);
+            run.then(
+              () => scheduleResults.push({ deviceId, scheduleId, ok: true }),
+              (err) => scheduleResults.push({ deviceId, scheduleId, ok: false, error: err.message }),
+            );
+          }
+          return scheduleCache.get(scheduleId);
+        };
+
         const results = [];
         for (const person of people) {
-          results.push(await syncOne(client, person, { onDuplicate, prune }).then(
+          const ctx = { onDuplicate, prune, ensureSchedule, managedNames, schedule: this.schedules.find(scheduleOf(person)) };
+          results.push(await syncOne(client, person, ctx).then(
             (report) => ({ deviceId, registration: person.registration, ok: report.ok, report }),
             (err) => ({ deviceId, registration: person.registration, ok: false, error: err.message, owner: err.owner }),
           ));
@@ -117,6 +146,7 @@ export class PeopleService {
       }),
     );
     const results = perDevice.flat();
+    await this.schedules.recordSyncs(scheduleResults);
 
     const at = new Date().toISOString();
     await this.store.update((data) => {
@@ -175,6 +205,7 @@ export class PeopleService {
           uhfTags: u.uhfTags.map((t) => String(t.value)),
           qrcodes: u.qrcodes.map((q) => String(q.value)),
           pin: u.pin ? String(u.pin.value) : '',
+          scheduleId: DEFAULT_SCHEDULE_ID,
         };
         const existing = data.people.find((p) => p.registration === incoming.registration);
         if (!existing) {
@@ -203,11 +234,11 @@ export class PeopleService {
 // ==========================================================================
 
 /**
- * Exporta uma pessoa para um equipamento. Com `prune`, remove do usuário no
- * equipamento os cartões/tags/QR/PIN que não estão mais no cadastro local,
- * deixando o equipamento igual ao cadastro.
+ * Exporta uma pessoa para um equipamento e aplica o horário dela. Com `prune`,
+ * remove do usuário no equipamento os cartões/tags/QR/PIN que não estão mais
+ * no cadastro local, deixando o equipamento igual ao cadastro.
  */
-export async function syncOne(client, person, { onDuplicate, prune }) {
+export async function syncOne(client, person, { onDuplicate, prune, ensureSchedule, managedNames, schedule }) {
   const report = await client.exportUser({
     user: { registration: person.registration, name: person.name },
     cards: person.cards.map((c) => toInt64(c.value)),
@@ -235,8 +266,20 @@ export async function syncOne(client, person, { onDuplicate, prune }) {
       }
     }
   }
+
+  try {
+    const { accessRuleId } = await ensureSchedule(schedule.id);
+    await assignUserSchedule(client, report.userId, accessRuleId, managedNames);
+    report.schedule = { status: 'ok', name: schedule.name };
+  } catch (err) {
+    report.schedule = { status: 'error', name: schedule.name, message: err.message };
+    report.ok = false;
+  }
   return report;
 }
+
+/** Cadastros antigos não têm horário: usam o padrão. */
+const scheduleOf = (p) => p.scheduleId ?? DEFAULT_SCHEDULE_ID;
 
 /** Usuários do equipamento com suas credenciais (uma leitura por tabela). */
 export async function loadDeviceSnapshot(client) {
@@ -323,7 +366,7 @@ function normalizePerson(input) {
 function toPublic(p) {
   const { face, ...rest } = p;
   const cards = p.cards.map(({ hex, ...c }) => ({ ...c, number: c.number ?? hex }));
-  return { ...rest, cards, hasFace: Boolean(face) };
+  return { ...rest, cards, scheduleId: scheduleOf(p), hasFace: Boolean(face) };
 }
 
 function summarize(report) {
@@ -333,6 +376,7 @@ function summarize(report) {
     parts.push(...report.duplicates.map((d) => `${d.object} ${d.value} pertence a ${d.owner.name ?? '?'} (matrícula ${d.owner.registration ?? '?'})`));
   }
   if (report.face && report.face.status !== 'created') parts.push(`foto: ${report.face.message ?? report.face.status}`);
+  if (report.schedule?.status === 'error') parts.push(`horário ${report.schedule.name}: ${report.schedule.message}`);
   return parts.join('; ') || null;
 }
 

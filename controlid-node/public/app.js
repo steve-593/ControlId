@@ -3,7 +3,7 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-const state = { config: null, devices: [], people: [], selected: new Set() };
+const state = { config: null, devices: [], people: [], schedules: [], selected: new Set(), selectedSchedules: new Set() };
 
 // ---------------------------------------------------------------------------
 // Utilitários
@@ -219,10 +219,12 @@ $('#device-form').addEventListener('submit', (e) => {
 
 /** Seleção de equipamentos na sincronização e na consulta. */
 function renderDeviceChoices() {
-  const checked = new Set($$('#sync-devices input:checked').map((i) => i.value));
-  $('#sync-devices').innerHTML = state.devices.length
-    ? state.devices.map((d) => `<label><input type="checkbox" value="${d.id}" ${checked.has(d.id) ? 'checked' : ''}> ${esc(d.name)}</label>`).join('')
-    : '<span class="hint">Cadastre um equipamento primeiro.</span>';
+  for (const box of ['#sync-devices', '#schedule-devices']) {
+    const checked = new Set($$(`${box} input:checked`).map((i) => i.value));
+    $(box).innerHTML = state.devices.length
+      ? state.devices.map((d) => `<label><input type="checkbox" value="${d.id}" ${checked.has(d.id) ? 'checked' : ''}> ${esc(d.name)}</label>`).join('')
+      : '<span class="hint">Cadastre um equipamento primeiro.</span>';
+  }
 
   const sel = $('#du-device');
   const current = sel.value;
@@ -303,6 +305,7 @@ function resetPersonForm() {
   $('#face-remove-wrap').hidden = true;
   $('#person-form-title').textContent = 'Novo usuário';
   $('#person-cancel').hidden = true;
+  f.scheduleId.value = state.config.defaultScheduleId;
   addCardRow();
 }
 
@@ -313,6 +316,7 @@ function editPerson(p) {
   f.registration.value = p.registration;
   f.name.value = p.name;
   f.pin.value = p.pin ?? '';
+  f.scheduleId.value = p.scheduleId;
   f.qrcodes.value = p.qrcodes.join('\n');
   $('#cards').innerHTML = '';
   (p.cards.length ? p.cards : [{ number: '', format: 'raw' }]).forEach((c) => addCardRow(c));
@@ -332,6 +336,7 @@ $('#person-form').addEventListener('submit', (e) => {
     registration: f.registration.value,
     name: f.name.value,
     pin: f.pin.value,
+    scheduleId: f.scheduleId.value,
     qrcodes: f.qrcodes.value.split('\n').map((s) => s.trim()).filter(Boolean),
     cards: $$('#cards .card-row')
       .map((r) => ({ number: $('.card-number', r).value.trim(), format: $('.card-format', r).value }))
@@ -355,6 +360,7 @@ async function loadPeople() {
   const regs = new Set(state.people.map((p) => p.registration));
   for (const r of state.selected) if (!regs.has(r)) state.selected.delete(r);
   renderPeople();
+  renderSchedules(); // coluna "Usuários" dos horários
 }
 
 function syncBadges(p) {
@@ -374,13 +380,14 @@ function renderPeople() {
     p.cards.some((c) => c.number.toLowerCase().includes(q) || c.value === q));
   const tbody = $('#people-list');
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="empty">${state.people.length ? 'Nada encontrado.' : 'Nenhum usuário cadastrado.'}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="empty">${state.people.length ? 'Nada encontrado.' : 'Nenhum usuário cadastrado.'}</td></tr>`;
   } else {
     tbody.innerHTML = rows.map((p) => `
       <tr data-reg="${esc(p.registration)}">
         <td><input type="checkbox" data-sel ${state.selected.has(p.registration) ? 'checked' : ''} aria-label="Selecionar"></td>
         <td class="mono">${esc(p.registration)}</td>
         <td>${esc(p.name)}</td>
+        <td>${esc(scheduleName(p.scheduleId))}</td>
         <td class="mono">
           ${p.cards.map((c) => `<div title="value ${esc(c.value)}">💳 ${esc(c.number)} <span class="hint">${esc(state.config.cardFormats[c.format] ?? c.format)}</span></div>`).join('')}
           ${p.uhfTags.map((t) => `<div>📡 ${esc(t)}</div>`).join('')}
@@ -454,6 +461,7 @@ function renderSyncResults(results, title) {
     });
     for (const x of rep.removed ?? []) lines.push(`<div class="mono">${esc(x.object)} ${esc(x.object === 'pins' ? '****' : x.value)}: removido</div>`);
     if (rep.face) lines.push(`<div>foto: ${esc(rep.face.status === 'created' ? 'gravada' : rep.face.message ?? rep.face.status)}</div>`);
+    if (rep.schedule) lines.push(`<div>horário ${esc(rep.schedule.name)}: ${esc(rep.schedule.status === 'ok' ? 'aplicado' : rep.schedule.message)}</div>`);
     return `<div class="result ${r.ok ? '' : 'warn'}">${head}: usuário ${rep.created ? 'criado' : 'atualizado'} (id ${esc(rep.userId)})${lines.join('')}</div>`;
   }).join('');
 }
@@ -477,6 +485,163 @@ $('#unsync-btn').addEventListener('click', (e) => {
     await Promise.all([loadPeople(), loadDevices()]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Horários
+// ---------------------------------------------------------------------------
+
+const DAY_LABELS = { sun: 'Dom', mon: 'Seg', tue: 'Ter', wed: 'Qua', thu: 'Qui', fri: 'Sex', sat: 'Sáb', hol1: 'Fer 1', hol2: 'Fer 2', hol3: 'Fer 3' };
+const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri'];
+
+const scheduleName = (id) => state.schedules.find((s) => s.id === id)?.name ?? '(excluído)';
+
+async function loadSchedules() {
+  state.schedules = await api('GET', '/api/schedules');
+  const ids = new Set(state.schedules.map((s) => s.id));
+  for (const id of state.selectedSchedules) if (!ids.has(id)) state.selectedSchedules.delete(id);
+
+  const sel = $('#person-schedule');
+  const current = sel.value;
+  sel.innerHTML = state.schedules.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}${s.builtin ? ' (padrão)' : ''}</option>`).join('');
+  sel.value = ids.has(current) ? current : state.config.defaultScheduleId;
+  renderSchedules();
+}
+
+/** "Seg–Sex 08:00–18:00" */
+function describeSpan(span) {
+  const days = state.config.dayKeys.filter((k) => span[k]);
+  const week = days.filter((k) => !k.startsWith('hol'));
+  let label;
+  if (week.length === 7) label = 'Todos os dias';
+  else if (week.length === 5 && WEEKDAYS.every((k) => span[k])) label = 'Seg–Sex';
+  else label = week.map((k) => DAY_LABELS[k]).join(', ');
+  const hol = days.filter((k) => k.startsWith('hol'));
+  if (hol.length) label += `${label ? ' + ' : ''}${hol.length === 3 ? 'feriados' : hol.map((k) => DAY_LABELS[k]).join(', ')}`;
+  return `${label} ${span.start}–${span.end}`;
+}
+
+function renderSchedules() {
+  const usage = (id) => state.people.filter((p) => p.scheduleId === id).length;
+  $('#schedule-list').innerHTML = state.schedules.map((s) => {
+    const syncs = Object.entries(s.syncs ?? {}).map(([id, x]) => {
+      const d = state.devices.find((dv) => dv.id === id);
+      const cls = !x.ok ? 'err' : s.updatedAt && new Date(x.at) < new Date(s.updatedAt) ? 'warn' : 'on';
+      return `<span class="badge ${cls}" title="${esc(`${fmtDate(x.at)}${x.error ? ` — ${x.error}` : ''}`)}">${esc(d?.name ?? 'removido')}</span>`;
+    }).join(' ') || '<span class="badge off">não sincronizado</span>';
+    return `
+      <tr data-id="${esc(s.id)}">
+        <td><input type="checkbox" data-sel ${state.selectedSchedules.has(s.id) ? 'checked' : ''} aria-label="Selecionar"></td>
+        <td>${esc(s.name)}${s.builtin ? ' <span class="badge off">padrão</span>' : ''}</td>
+        <td>${s.spans.length ? s.spans.map((x) => `<div class="span-summary">${esc(describeSpan(x))}</div>`).join('') : '<span class="hint">nenhum (bloqueia sempre)</span>'}</td>
+        <td>${usage(s.id)}</td>
+        <td>${syncs}</td>
+        <td class="nowrap">${s.builtin ? '' : `
+          <button class="small ghost" data-act="edit">Editar</button>
+          <button class="small ghost danger" data-act="delete">Excluir</button>`}
+        </td>
+      </tr>`;
+  }).join('');
+  $('#schedules-all').checked = state.schedules.length > 0 && state.schedules.every((s) => state.selectedSchedules.has(s.id));
+}
+
+function addSpanRow(span = { start: '08:00', end: '18:00', ...Object.fromEntries(WEEKDAYS.map((k) => [k, true])) }) {
+  const row = $('#span-row').content.firstElementChild.cloneNode(true);
+  $('.span-start', row).value = span.start;
+  $('.span-end', row).value = span.end;
+  $('.span-days', row).innerHTML = state.config.dayKeys.map((k) => `
+    <label class="${k.startsWith('hol') ? 'hol' : ''}"><input type="checkbox" value="${k}" ${span[k] ? 'checked' : ''}> ${DAY_LABELS[k]}</label>`).join('');
+  $('.remove', row).addEventListener('click', () => row.remove());
+  $('#spans').append(row);
+  return row;
+}
+
+function resetScheduleForm() {
+  const f = $('#schedule-form');
+  f.reset();
+  f.id.value = '';
+  $('#spans').innerHTML = '';
+  addSpanRow();
+  $('#schedule-form-title').textContent = 'Novo horário';
+  $('#schedule-cancel').hidden = true;
+}
+
+function editSchedule(s) {
+  const f = $('#schedule-form');
+  f.id.value = s.id;
+  f.name.value = s.name;
+  $('#spans').innerHTML = '';
+  s.spans.forEach((x) => addSpanRow(x));
+  $('#schedule-form-title').textContent = `Editar ${s.name}`;
+  $('#schedule-cancel').hidden = false;
+  f.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+$('#add-span').addEventListener('click', () => addSpanRow({ start: '08:00', end: '18:00' }));
+$('#schedule-cancel').addEventListener('click', resetScheduleForm);
+
+$('#schedule-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = {
+    name: f.name.value,
+    spans: $$('#spans .span-row').map((r) => ({
+      start: $('.span-start', r).value,
+      end: $('.span-end', r).value,
+      ...Object.fromEntries($$('.span-days input', r).map((i) => [i.value, i.checked])),
+    })),
+  };
+  busy(f.querySelector('[type=submit]'), async () => {
+    if (f.id.value) await api('PUT', `/api/schedules/${encodeURIComponent(f.id.value)}`, body);
+    else await api('POST', '/api/schedules', body);
+    toast(`Horário ${body.name} salvo`);
+    resetScheduleForm();
+    await loadSchedules();
+  });
+});
+
+$('#schedule-list').addEventListener('change', (e) => {
+  if (!e.target.matches('[data-sel]')) return;
+  const id = e.target.closest('tr').dataset.id;
+  if (e.target.checked) state.selectedSchedules.add(id);
+  else state.selectedSchedules.delete(id);
+});
+
+$('#schedules-all').addEventListener('change', (e) => {
+  for (const s of state.schedules) {
+    if (e.target.checked) state.selectedSchedules.add(s.id);
+    else state.selectedSchedules.delete(s.id);
+  }
+  renderSchedules();
+});
+
+$('#schedule-list').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-act]');
+  if (!btn) return;
+  const s = state.schedules.find((x) => x.id === btn.closest('tr').dataset.id);
+  if (btn.dataset.act === 'edit') return editSchedule(s);
+  if (btn.dataset.act === 'delete') {
+    if (!confirm(`Excluir o horário "${s.name}" do cadastro? (não remove dos equipamentos)`)) return;
+    busy(btn, async () => {
+      await api('DELETE', `/api/schedules/${encodeURIComponent(s.id)}`);
+      toast('Horário excluído');
+      await loadSchedules();
+    });
+  }
+});
+
+$('#schedule-sync-btn').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+  const scheduleIds = [...state.selectedSchedules];
+  const deviceIds = $$('#schedule-devices input:checked').map((i) => i.value);
+  if (!scheduleIds.length) throw new Error('Selecione ao menos um horário na lista');
+  if (!deviceIds.length) throw new Error('Selecione ao menos um equipamento de destino');
+  const { results } = await api('POST', '/api/schedules/sync', { scheduleIds, deviceIds });
+  $('#schedule-result').innerHTML = '<h2>Resultado</h2>' + results.map((r) =>
+    `<div class="result ${r.ok ? '' : 'fail'}"><strong>${esc(scheduleName(r.scheduleId))}</strong> → ${esc(deviceName(r.deviceId))}: ${
+      r.ok ? `ok (horário id ${esc(r.timeZoneId)}, regra id ${esc(r.accessRuleId)}, ${esc(r.portals)} porta(s))` : esc(r.error)}</div>`).join('');
+  const fails = results.filter((r) => !r.ok).length;
+  toast(fails ? `${fails} de ${results.length} com problema` : 'Horários sincronizados', fails ? 'error' : 'ok');
+  await Promise.all([loadSchedules(), loadDevices()]);
+}));
 
 // ---------------------------------------------------------------------------
 // Consulta no equipamento
@@ -572,10 +737,13 @@ $('#conv-hex').addEventListener('input', renderConverter);
     fillFormatSelect(owner.format);
     syncPlaceholder(owner.format, owner.number);
     owner.format.addEventListener('change', () => syncPlaceholder(owner.format, owner.number));
+    await loadSchedules();
     resetPersonForm();
+    resetScheduleForm();
     renderConverter();
     await loadDevices();
     await loadPeople();
+    renderSchedules();
     let tab = location.hash.slice(1);
     if (!tab) try { tab = localStorage.getItem('tab'); } catch {}
     if (tab) $(`.tabs button[data-tab="${tab}"]`)?.click();

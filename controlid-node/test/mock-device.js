@@ -19,9 +19,16 @@ export const DUPLICATE_FORMATS = {
 
 export function startMockDevice({ login = 'admin', password = 'admin', duplicateErrorFormat = 'cardValueUnique' } = {}) {
   const sessions = new Set();
-  const db = { users: [], cards: [], qrcodes: [], uhf_tags: [], pins: [] };
+  const db = {
+    users: [], cards: [], qrcodes: [], uhf_tags: [], pins: [],
+    time_zones: [], time_spans: [], access_rules: [], access_rule_time_zones: [], user_access_rules: [],
+    portals: [{ id: 1, name: 'Porta 1' }], portal_access_rules: [],
+  };
   const faces = new Map(); // conteúdo da imagem -> user_id
-  const seq = { users: 0, cards: 0, qrcodes: 0, uhf_tags: 0, pins: 0 };
+  const seq = Object.fromEntries(Object.keys(db).map((k) => [k, 0]));
+  seq.portals = 1;
+  // tabelas de vínculo não têm id
+  const LINK_TABLES = new Set(['access_rule_time_zones', 'user_access_rules', 'portal_access_rules']);
   const state = { duplicateErrorFormat, calls: [] };
 
   const matches = (row, where = {}) =>
@@ -82,6 +89,11 @@ export function startMockDevice({ login = 'admin', password = 'admin', duplicate
           return send(code, body);
         }
         if ('user_id' in v && !db.users.some((u) => sameInt(u.id, v.user_id))) return send(400, { error: 'FOREIGN KEY constraint failed' });
+        if (LINK_TABLES.has(b.object)) {
+          if (table.some((r) => Object.keys(v).every((k) => sameInt(r[k], v[k])))) return send(400, { error: `UNIQUE constraint failed: ${b.object}` });
+          table.push({ ...v });
+          continue;
+        }
         if (b.object === 'pins' && table.some((r) => r.user_id === v.user_id)) return send(400, { error: 'UNIQUE constraint failed: pins.user_id' });
         if (b.object === 'users' && table.some((r) => r.registration === v.registration)) return send(400, { error: 'UNIQUE constraint failed: users.registration' });
         const id = ++seq[b.object];

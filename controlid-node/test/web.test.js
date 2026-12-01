@@ -153,6 +153,86 @@ test('importa do equipamento e remove dos equipamentos', async () => {
   assert.equal(dev.db.cards.some((c) => c.value === 0xabcdef), false);
 });
 
+test('horários padrão existem e são protegidos', async () => {
+  const list = (await call('GET', '/api/schedules')).body;
+  const def = list.find((s) => s.id === '24h');
+  assert.equal(def.name, '24 horas');
+  assert.equal(def.builtin, true);
+  assert.equal(def.spans.length, 1);
+  assert.ok(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'hol1', 'hol2', 'hol3'].every((k) => def.spans[0][k]));
+  const none = list.find((s) => s.id === 'sem-acesso');
+  assert.equal(none.name, 'Sem acesso');
+  assert.deepEqual(none.spans, []);
+
+  assert.equal((await call('DELETE', '/api/schedules/24h')).status, 400);
+  assert.equal((await call('PUT', '/api/schedules/sem-acesso', { name: 'x', spans: [] })).status, 400);
+});
+
+test('cria horário, sincroniza e troca o horário do usuário', async () => {
+  const bad = await call('POST', '/api/schedules', { name: 'Ruim', spans: [{ start: '18:00', end: '08:00', mon: true }] });
+  assert.equal(bad.status, 400);
+  assert.equal((await call('POST', '/api/schedules', { name: '24 HORAS', spans: [{ start: '00:00', end: '01:00', mon: true }] })).status, 409);
+
+  const created = await call('POST', '/api/schedules', {
+    name: 'Comercial',
+    spans: [{ start: '08:00', end: '18:00', mon: true, tue: true, wed: true, thu: true, fri: true }],
+  });
+  assert.equal(created.status, 200);
+  const comercialId = created.body.id;
+
+  // horário sozinho
+  const s = await call('POST', '/api/schedules/sync', { scheduleIds: [comercialId], deviceIds: [deviceId] });
+  assert.equal(s.body.results[0].ok, true);
+  const tz = dev.db.time_zones.find((z) => z.name === 'Comercial');
+  const span = dev.db.time_spans.find((x) => x.time_zone_id === tz.id);
+  assert.deepEqual([span.start, span.end, span.mon, span.sat, span.hol1], [8 * 3600, 18 * 3600 + 59, 1, 0, 0]);
+  const rule = dev.db.access_rules.find((r) => r.name === 'Comercial');
+  assert.equal(rule.type, 1);
+  assert.ok(dev.db.access_rule_time_zones.some((l) => l.access_rule_id === rule.id && l.time_zone_id === tz.id));
+  assert.ok(dev.db.portal_access_rules.some((l) => l.access_rule_id === rule.id && l.portal_id === 1));
+
+  // sincronizar de novo não duplica nada
+  await call('POST', '/api/schedules/sync', { scheduleIds: [comercialId], deviceIds: [deviceId] });
+  assert.equal(dev.db.time_zones.filter((z) => z.name === 'Comercial').length, 1);
+  assert.equal(dev.db.time_spans.filter((x) => x.time_zone_id === tz.id).length, 1);
+
+  // usuário sem horário informado recebe o padrão 24 horas
+  const p = await call('POST', '/api/people', { registration: '2001', name: 'Ana' });
+  assert.equal(p.body.scheduleId, '24h');
+
+  // regra criada por outro sistema não pode ser removida pela sincronização
+  dev.db.access_rules.push({ id: 500, name: 'Regra manual', type: 1, priority: 0 });
+
+  await call('PUT', '/api/people/2001', { registration: '2001', name: 'Ana', scheduleId: comercialId });
+  let r = await call('POST', '/api/sync', { registrations: ['2001'], deviceIds: [deviceId] });
+  assert.equal(r.body.results[0].ok, true);
+  assert.equal(r.body.results[0].report.schedule.status, 'ok');
+  const user = dev.db.users.find((u) => u.registration === '2001');
+  dev.db.user_access_rules.push({ user_id: user.id, access_rule_id: 500 });
+  const rulesOf = () => dev.db.user_access_rules.filter((l) => l.user_id === user.id).map((l) => l.access_rule_id).sort();
+  assert.deepEqual(rulesOf(), [rule.id, 500].sort());
+
+  // troca para "Sem acesso": sai Comercial, entra Sem acesso (sem intervalos), regra manual fica
+  await call('PUT', '/api/people/2001', { registration: '2001', name: 'Ana', scheduleId: 'sem-acesso' });
+  r = await call('POST', '/api/sync', { registrations: ['2001'], deviceIds: [deviceId] });
+  assert.equal(r.body.results[0].ok, true);
+  const noneRule = dev.db.access_rules.find((x) => x.name === 'Sem acesso');
+  const noneTz = dev.db.time_zones.find((z) => z.name === 'Sem acesso');
+  assert.equal(dev.db.time_spans.filter((x) => x.time_zone_id === noneTz.id).length, 0);
+  assert.deepEqual(rulesOf(), [noneRule.id, 500].sort());
+
+  // horário em uso não pode ser excluído; depois de liberado, pode
+  await call('PUT', '/api/people/2001', { registration: '2001', name: 'Ana', scheduleId: comercialId });
+  assert.equal((await call('DELETE', `/api/schedules/${comercialId}`)).status, 409);
+  await call('PUT', '/api/people/2001', { registration: '2001', name: 'Ana', scheduleId: '24h' });
+  assert.equal((await call('DELETE', `/api/schedules/${comercialId}`)).status, 200);
+
+  assert.equal((await call('PUT', '/api/people/2001', { registration: '2001', name: 'Ana', scheduleId: 'nao-existe' })).status, 400);
+
+  const onDevice = (await call('GET', `/api/devices/${deviceId}/schedules`)).body;
+  assert.equal(onDevice.find((z) => z.name === 'Comercial').spans[0].end, '18:00');
+});
+
 test('rotas desconhecidas e equipamento inexistente', async () => {
   assert.equal((await call('GET', '/api/nada')).status, 404);
   assert.equal((await call('POST', '/api/devices/xyz/login')).status, 404);
