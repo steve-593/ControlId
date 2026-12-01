@@ -20,4 +20,4 @@ export {
   describeCardValue,
 } from './card.js';
 export { parse as parseJson, stringify as stringifyJson } from './json.js';
-export { explainError, deviceErrorDetail, CREDENTIAL_LABELS } from './explain.js';
+export { explainError, deviceErrorDetail, describeOwner, CREDENTIAL_LABELS } from './explain.js';

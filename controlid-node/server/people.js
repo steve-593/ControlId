@@ -3,7 +3,7 @@
  * tags UHF, QR Codes, PIN e foto) e a sincronização com os equipamentos.
  */
 
-import { cardInputToValue, CARD_FORMATS, describeCardValue, OnDuplicate, explainError } from '../src/index.js';
+import { cardInputToValue, CARD_FORMATS, describeCardValue, OnDuplicate, explainError, describeOwner } from '../src/index.js';
 import { sameInt, toInt64 } from '../src/json.js';
 import { HttpError } from './http.js';
 import { DEFAULT_SCHEDULE_ID, syncScheduleToDevice, assignUserSchedule } from './schedules.js';
@@ -374,7 +374,7 @@ function summarize(report) {
   if (!report) return null;
   const parts = [];
   if (report.duplicates?.length) {
-    parts.push(...report.duplicates.map((d) => `${d.object} ${d.value} pertence a ${d.owner.name ?? '?'} (matrícula ${d.owner.registration ?? '?'})`));
+    parts.push(...report.duplicates.map((d) => `${d.object} ${d.value} pertence a ${describeOwner(d.owner)}`));
   }
   if (report.face && report.face.status !== 'created') parts.push(`foto: ${report.face.message ?? report.face.status}`);
   if (report.schedule?.status === 'error') parts.push(`horário ${report.schedule.name}: ${report.schedule.message}`);

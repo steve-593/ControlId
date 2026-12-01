@@ -464,6 +464,19 @@ function syncTargets() {
   return { registrations, deviceIds };
 }
 
+/** Dono de uma credencial: nome, matrícula e ID no equipamento (igual a describeOwner em src/explain.js). */
+function ownerLabel(o) {
+  const registration = o.registration ? `matrícula ${o.registration}` : 'sem matrícula no equipamento';
+  const id = o.userId !== undefined && o.userId !== null ? `, ID ${o.userId} no equipamento` : '';
+  return `${o.name || '(sem nome)'} (${registration}${id})`;
+}
+
+function ownerHtml(o) {
+  const registration = o.registration ? `matrícula <strong>${esc(o.registration)}</strong>` : 'sem matrícula no equipamento';
+  const id = o.userId !== undefined && o.userId !== null ? `, ID ${esc(o.userId)} no equipamento` : '';
+  return `<strong>${esc(o.name || '(sem nome)')}</strong> (${registration}${id})`;
+}
+
 const deviceName = (id) => state.devices.find((d) => d.id === id)?.name ?? id;
 const personName = (reg) => state.people.find((p) => p.registration === reg)?.name ?? reg;
 
@@ -475,7 +488,7 @@ function renderSyncResults(results, title) {
     if (!rep) return `<div class="result">${head}: ${r.removed ? 'removido' : 'não estava no equipamento'}</div>`;
     const lines = rep.credentials.map((c) => {
       const label = { created: 'gravado', already_owned: 'já estava', duplicate: 'JÁ PERTENCE A OUTRO', transferred: 'transferido', updated: 'atualizado' }[c.status] ?? c.status;
-      const owner = c.owner ? ` — ${c.owner.name ?? '?'} (matrícula ${c.owner.registration ?? '?'})` : '';
+      const owner = c.owner ? ` — ${ownerLabel(c.owner)}` : '';
       return `<div class="mono">${esc(c.object)} ${esc(c.object === 'pins' ? '****' : c.value)}: ${label}${esc(owner)}</div>`;
     });
     for (const x of rep.removed ?? []) lines.push(`<div class="mono">${esc(x.object)} ${esc(x.object === 'pins' ? '****' : x.value)}: removido</div>`);
@@ -723,7 +736,7 @@ $('#owner-form').addEventListener('submit', (e) => {
     const q = new URLSearchParams({ number: f.number.value, format: f.format.value });
     const { card, owner } = await api('GET', `/api/devices/${requireDevice()}/card-owner?${q}`);
     $('#owner-result').innerHTML = owner
-      ? `Cartão ${esc(card.wiegand)} (value ${esc(card.value)}) é de <strong>${esc(owner.name)}</strong>, matrícula ${esc(owner.registration)}`
+      ? `Cartão ${esc(card.wiegand)} (value ${esc(card.value)}) é de ${ownerHtml(owner)}`
       : `Cartão ${esc(card.wiegand)} (value ${esc(card.value)}) não está cadastrado.`;
   });
 });

@@ -59,10 +59,20 @@ export function deviceErrorDetail(err) {
   return [head, tail].filter(Boolean).join(' — ');
 }
 
-function ownerText(owner) {
+/**
+ * Identificação do dono de uma credencial no equipamento: nome, matrícula e ID.
+ * Usuários criados por outros sistemas podem não ter matrícula; nesse caso
+ * isso é dito explicitamente e o ID do equipamento serve para localizá-lo.
+ */
+export function describeOwner(owner) {
   if (!owner) return 'outro usuário';
-  return `${owner.name ?? '(sem nome)'} (matrícula ${owner.registration ?? '?'}, id ${owner.userId ?? '?'})`;
+  const name = owner.name || '(sem nome)';
+  const registration = owner.registration ? `matrícula ${owner.registration}` : 'sem matrícula no equipamento';
+  const id = owner.userId !== undefined && owner.userId !== null ? `, ID ${owner.userId} no equipamento` : '';
+  return `${name} (${registration}${id})`;
 }
+
+const ownerText = describeOwner;
 
 function explainDuplicateCredential(err) {
   const o = err.owner;

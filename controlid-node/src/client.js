@@ -382,8 +382,9 @@ export class ControlIdClient {
       credentialId: row.id,
       value: row.value,
       userId: row.user_id,
-      registration: user?.registration ?? null,
-      name: user?.name ?? null,
+      // usuários criados por outros sistemas costumam ter matrícula vazia ("")
+      registration: user?.registration || null,
+      name: user?.name || null,
     };
   }
 
@@ -453,7 +454,7 @@ export class ControlIdClient {
     }
 
     this.log.warn(
-      `[controlid] ${object}=${value} pertence a id=${owner.userId} matrícula=${owner.registration} nome=${owner.name}`,
+      `[controlid] ${object}=${value} pertence a id=${owner.userId} matrícula=${owner.registration ?? '(vazia)'} nome=${owner.name}`,
     );
 
     switch (onDuplicate) {
@@ -520,8 +521,8 @@ export class ControlIdClient {
       throw new DuplicateFaceError(
         {
           userId: matchUserId ?? null,
-          registration: user?.registration ?? null,
-          name: user?.name ?? null,
+          registration: user?.registration || null,
+          name: user?.name || null,
           matchScore: dup.info?.match_score ?? dup.info?.match_confidence ?? dup.info?.match_similarity ?? null,
         },
         new ControlIdError(dup.message ?? 'Face exists', { body: data, code: 3, endpoint: 'user_set_image.fcgi' }),

@@ -6,7 +6,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { startMockDevice } from './mock-device.js';
 import { createApp } from '../server/app.js';
-import { hexToCardValue, describeHex, cardInputToValue, explainError, ControlIdError, ControlIdConnectionError, FaceEnrollError } from '../src/index.js';
+import { ControlIdClient, describeOwner, hexToCardValue, describeHex, cardInputToValue, explainError, ControlIdError, ControlIdConnectionError, FaceEnrollError } from '../src/index.js';
 
 let dev, app, base, dataDir, deviceId;
 
@@ -312,4 +312,26 @@ test('equipamento fora do ar: tratativa na API e na sincronização', async () =
 
   await call('DELETE', '/api/people/7001');
   await call('DELETE', `/api/devices/${d.id}`);
+});
+
+test('dono do cartão sem matrícula no equipamento (cadastrado por outro sistema)', async () => {
+  const client = new ControlIdClient({ host: dev.host, login: 'admin', password: 'admin' });
+  const [userId] = await client.createObjects('users', [{ name: 'Outro Sistema', registration: '' }]);
+  await client.createObjects('cards', [{ value: 0x1234abcd, user_id: userId }]);
+  await client.logout();
+
+  const owner = await call('GET', `/api/devices/${deviceId}/card-owner?number=1234ABCD&format=raw`);
+  assert.equal(owner.body.owner.name, 'Outro Sistema');
+  assert.equal(owner.body.owner.registration, null);
+  assert.equal(describeOwner(owner.body.owner), `Outro Sistema (sem matrícula no equipamento, ID ${userId} no equipamento)`);
+  assert.equal(describeOwner({ name: 'Maria', registration: '42', userId: 7 }), 'Maria (matrícula 42, ID 7 no equipamento)');
+
+  await call('POST', '/api/people', { registration: '7002', name: 'Quer o cartão', cards: [{ number: '1234ABCD', format: 'raw' }] });
+  const r = (await call('POST', '/api/sync', { registrations: ['7002'], deviceIds: [deviceId] })).body.results[0];
+  const dup = r.report.duplicates[0];
+  assert.equal(dup.owner.registration, null);
+  assert.equal(String(dup.owner.userId), String(userId));
+  const person = (await call('GET', '/api/people')).body.find((p) => p.registration === '7002');
+  assert.match(person.syncs[deviceId].error, /Outro Sistema \(sem matrícula no equipamento, ID \d+ no equipamento\)/);
+  await call('DELETE', '/api/people/7002');
 });
