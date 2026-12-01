@@ -149,7 +149,16 @@ button.small { padding: 3px 9px; font-size: 12px; }
 #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 50; max-width: min(420px, calc(100vw - 32px)); }
 .toast { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--ok); padding: 10px 14px;
   border-radius: 6px; box-shadow: 0 4px 16px rgb(0 0 0 / .15); }
-.toast.error { border-left-color: var(--danger); }
+.toast.error { border-left-color: var(--danger); cursor: pointer; }
+
+/* Detalhe técnico do erro (resposta original do módulo) */
+.err-detail { margin-top: 6px; font-size: 12px; color: var(--muted); cursor: default; }
+.err-detail summary { cursor: pointer; }
+.err-detail code {
+  display: block; margin-top: 4px; padding: 6px 8px; border-radius: 4px; background: var(--bg);
+  font-family: ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all;
+}
+.toast .err-detail code { max-height: 160px; overflow: auto; }
 
 /* Horários */
 .span-row { border-bottom: 1px solid var(--border); padding: 8px 0; }

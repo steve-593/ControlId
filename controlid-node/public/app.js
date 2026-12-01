@@ -20,13 +20,32 @@ async function api(method, url, body) {
   return data;
 }
 
-function toast(message, type = 'ok') {
+/**
+ * Aviso no canto da tela. Em erros, `detail` traz a resposta original do módulo.
+ * Erros ficam mais tempo na tela e fecham com um clique.
+ */
+function toast(message, type = 'ok', detail = null) {
   const el = document.createElement('div');
   el.className = `toast ${type === 'error' ? 'error' : ''}`;
-  el.textContent = message;
+  el.innerHTML = `<div>${esc(message)}</div>${detail ? errorDetailHtml(detail) : ''}`;
+  el.title = 'Clique para fechar';
+  el.addEventListener('click', (e) => { if (!e.target.closest('details')) el.remove(); });
   $('#toasts').append(el);
-  setTimeout(() => el.remove(), type === 'error' ? 9000 : 4000);
+  setTimeout(() => el.remove(), type === 'error' ? (detail ? 20000 : 9000) : 4000);
 }
+
+/** Bloco recolhível com a resposta do módulo, para investigação. */
+function errorDetailHtml(detail) {
+  return `<details class="err-detail"><summary>Detalhe técnico (resposta do módulo)</summary><code>${esc(detail)}</code></details>`;
+}
+
+/** Mensagem da tratativa + detalhe técnico, para os resultados na tela. */
+function errorHtml(message, detail) {
+  return `${esc(message)}${detail ? errorDetailHtml(detail) : ''}`;
+}
+
+/** Texto para tooltip (title) com mensagem e detalhe. */
+const errorTitle = (message, detail) => [message, detail ? `Detalhe: ${detail}` : ''].filter(Boolean).join('\n');
 
 /** Desabilita o botão enquanto a ação roda e mostra o erro, se houver. */
 async function busy(button, fn) {
@@ -35,7 +54,7 @@ async function busy(button, fn) {
   try {
     return await fn();
   } catch (err) {
-    toast(err.message, 'error');
+    toast(err.message, 'error', err.detail);
   } finally {
     if (button) { button.disabled = false; button.textContent = label; }
   }
@@ -369,7 +388,7 @@ function syncBadges(p) {
   return entries.map(([id, s]) => {
     const d = state.devices.find((x) => x.id === id);
     const cls = s.ok ? (new Date(s.at) < new Date(p.updatedAt) ? 'warn' : 'on') : 'err';
-    const title = `${fmtDate(s.at)}${s.error ? ` — ${s.error}` : ''}${cls === 'warn' ? ' — alterado depois da última sincronização' : ''}`;
+    const title = `${fmtDate(s.at)}${s.error ? ` — ${errorTitle(s.error, s.detail)}` : ''}${cls === 'warn' ? ' — alterado depois da última sincronização' : ''}`;
     return `<span class="badge ${cls}" title="${esc(title)}">${esc(d?.name ?? 'removido')}</span>`;
   }).join(' ');
 }
@@ -451,7 +470,7 @@ const personName = (reg) => state.people.find((p) => p.registration === reg)?.na
 function renderSyncResults(results, title) {
   $('#sync-result').innerHTML = `<h2>${esc(title)}</h2>` + results.map((r) => {
     const head = `<strong>${esc(personName(r.registration))}</strong> → ${esc(deviceName(r.deviceId))}`;
-    if (r.error) return `<div class="result fail">${head}: ${esc(r.error)}</div>`;
+    if (r.error) return `<div class="result fail">${head}: ${errorHtml(r.error, r.detail)}</div>`;
     const rep = r.report;
     if (!rep) return `<div class="result">${head}: ${r.removed ? 'removido' : 'não estava no equipamento'}</div>`;
     const lines = rep.credentials.map((c) => {
@@ -460,8 +479,12 @@ function renderSyncResults(results, title) {
       return `<div class="mono">${esc(c.object)} ${esc(c.object === 'pins' ? '****' : c.value)}: ${label}${esc(owner)}</div>`;
     });
     for (const x of rep.removed ?? []) lines.push(`<div class="mono">${esc(x.object)} ${esc(x.object === 'pins' ? '****' : x.value)}: removido</div>`);
-    if (rep.face) lines.push(`<div>foto: ${esc(rep.face.status === 'created' ? 'gravada' : rep.face.message ?? rep.face.status)}</div>`);
-    if (rep.schedule) lines.push(`<div>horário ${esc(rep.schedule.name)}: ${esc(rep.schedule.status === 'ok' ? 'aplicado' : rep.schedule.message)}</div>`);
+    if (rep.face) {
+      lines.push(`<div>foto: ${rep.face.status === 'created' ? 'gravada' : errorHtml(rep.face.message ?? rep.face.status, rep.face.detail)}</div>`);
+    }
+    if (rep.schedule) {
+      lines.push(`<div>horário ${esc(rep.schedule.name)}: ${rep.schedule.status === 'ok' ? 'aplicado' : errorHtml(rep.schedule.message, rep.schedule.detail)}</div>`);
+    }
     return `<div class="result ${r.ok ? '' : 'warn'}">${head}: usuário ${rep.created ? 'criado' : 'atualizado'} (id ${esc(rep.userId)})${lines.join('')}</div>`;
   }).join('');
 }
@@ -526,7 +549,7 @@ function renderSchedules() {
     const syncs = Object.entries(s.syncs ?? {}).map(([id, x]) => {
       const d = state.devices.find((dv) => dv.id === id);
       const cls = !x.ok ? 'err' : s.updatedAt && new Date(x.at) < new Date(s.updatedAt) ? 'warn' : 'on';
-      return `<span class="badge ${cls}" title="${esc(`${fmtDate(x.at)}${x.error ? ` — ${x.error}` : ''}`)}">${esc(d?.name ?? 'removido')}</span>`;
+      return `<span class="badge ${cls}" title="${esc(`${fmtDate(x.at)}${x.error ? ` — ${errorTitle(x.error, x.detail)}` : ''}`)}">${esc(d?.name ?? 'removido')}</span>`;
     }).join(' ') || '<span class="badge off">não sincronizado</span>';
     return `
       <tr data-id="${esc(s.id)}">
@@ -637,7 +660,7 @@ $('#schedule-sync-btn').addEventListener('click', (e) => busy(e.currentTarget, a
   const { results } = await api('POST', '/api/schedules/sync', { scheduleIds, deviceIds });
   $('#schedule-result').innerHTML = '<h2>Resultado</h2>' + results.map((r) =>
     `<div class="result ${r.ok ? '' : 'fail'}"><strong>${esc(scheduleName(r.scheduleId))}</strong> → ${esc(deviceName(r.deviceId))}: ${
-      r.ok ? `ok (horário id ${esc(r.timeZoneId)}, regra id ${esc(r.accessRuleId)}, ${esc(r.portals)} porta(s))` : esc(r.error)}</div>`).join('');
+      r.ok ? `ok (horário id ${esc(r.timeZoneId)}, regra id ${esc(r.accessRuleId)}, ${esc(r.portals)} porta(s))` : errorHtml(r.error, r.detail)}</div>`).join('');
   const fails = results.filter((r) => !r.ok).length;
   toast(fails ? `${fails} de ${results.length} com problema` : 'Horários sincronizados', fails ? 'error' : 'ok');
   await Promise.all([loadSchedules(), loadDevices()]);
@@ -748,6 +771,6 @@ $('#conv-hex').addEventListener('input', renderConverter);
     if (!tab) try { tab = localStorage.getItem('tab'); } catch {}
     if (tab) $(`.tabs button[data-tab="${tab}"]`)?.click();
   } catch (err) {
-    toast(`Falha ao carregar: ${err.message}`, 'error');
+    toast(`Falha ao carregar: ${err.message}`, 'error', err.detail);
   }
 })();

@@ -18,6 +18,7 @@
 import { randomUUID } from 'node:crypto';
 import { sameInt, toInt64 } from '../src/json.js';
 import { HttpError } from './http.js';
+import { explainError } from '../src/index.js';
 
 export const DAY_KEYS = Object.freeze(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'hol1', 'hol2', 'hol3']);
 
@@ -117,7 +118,10 @@ export class ScheduleService {
             out.push(
               await syncScheduleToDevice(client, s).then(
                 (r) => ({ deviceId, scheduleId: s.id, ok: true, ...r }),
-                (err) => ({ deviceId, scheduleId: s.id, ok: false, error: err.message }),
+                (err) => {
+                  const { message, detail, known } = explainError(err);
+                  return { deviceId, scheduleId: s.id, ok: false, error: message, detail, known };
+                },
               ),
             );
           }
@@ -137,7 +141,7 @@ export class ScheduleService {
         const s = data.schedules.find((x) => x.id === r.scheduleId);
         if (!s) continue;
         s.syncs ??= {};
-        s.syncs[r.deviceId] = { at, ok: r.ok, error: r.error ?? null };
+        s.syncs[r.deviceId] = { at, ok: r.ok, error: r.error ?? null, detail: r.detail ?? null };
       }
     });
   }

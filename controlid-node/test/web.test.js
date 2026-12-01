@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import net from 'node:net';
 import { startMockDevice } from './mock-device.js';
 import { createApp } from '../server/app.js';
-import { hexToCardValue, describeHex, cardInputToValue } from '../src/index.js';
+import { hexToCardValue, describeHex, cardInputToValue, explainError, ControlIdError, ControlIdConnectionError, FaceEnrollError } from '../src/index.js';
 
 let dev, app, base, dataDir, deviceId;
 
@@ -76,7 +77,10 @@ test('senha errada vira 401 com mensagem', async () => {
   const d = await call('POST', '/api/devices', { name: 'Errado', host: dev.host, password: 'x' });
   const r = await call('POST', `/api/devices/${d.body.id}/login`);
   assert.equal(r.status, 401);
-  assert.match(r.body.error, /Login recusado/);
+  assert.match(r.body.error, /recusou o login: usuário ou senha incorretos/);
+  assert.equal(r.body.known, true);
+  assert.match(r.body.detail, /login\.fcgi · HTTP 401/);
+  assert.match(r.body.detail, /Invalid login or password/);
   await call('DELETE', `/api/devices/${d.body.id}`);
 });
 
@@ -237,4 +241,75 @@ test('rotas desconhecidas e equipamento inexistente', async () => {
   assert.equal((await call('GET', '/api/nada')).status, 404);
   assert.equal((await call('POST', '/api/devices/xyz/login')).status, 404);
   assert.equal((await call('POST', '/api/sync', { registrations: [], deviceIds: [] })).status, 400);
+});
+
+test('tratativa de erros: mensagem nossa quando conhecida, erro do módulo quando não', async () => {
+  const dev = (endpoint, status, body, message) => new ControlIdError(message, { status, body, endpoint });
+
+  // conhecidos: mensagem de tratativa + resposta original no detalhe
+  const unique = explainError(dev('create_objects.fcgi', 400, { error: 'UNIQUE constraint failed: users.registration' }, 'UNIQUE constraint failed: users.registration'));
+  assert.equal(unique.known, true);
+  assert.match(unique.message, /outro usuário com esta matrícula/);
+  assert.match(unique.detail, /create_objects\.fcgi · HTTP 400/);
+  assert.match(unique.detail, /UNIQUE constraint failed: users\.registration/);
+
+  const fk = explainError(dev('create_objects.fcgi', 400, { error: 'FOREIGN KEY constraint failed' }, 'FOREIGN KEY constraint failed'));
+  assert.match(fk.message, /não existe mais no equipamento/);
+
+  const missing = explainError(dev('x.fcgi', 404, 'not found', 'not found'));
+  assert.match(missing.message, /não tem a função x\.fcgi/);
+
+  const refused = explainError(new ControlIdConnectionError('Sem comunicação com http://10.0.0.9 (login.fcgi): ECONNREFUSED'));
+  assert.equal(refused.known, true);
+  assert.match(refused.message, /recusou a conexão/);
+  assert.match(refused.detail, /ECONNREFUSED/);
+
+  const timeout = explainError(new ControlIdConnectionError('Sem comunicação com http://10.0.0.9 (login.fcgi): timeout após 15000 ms'));
+  assert.match(timeout.message, /não respondeu a tempo/);
+
+  const face = explainError(new FaceEnrollError([{ code: 2, message: 'Face not detected' }], { endpoint: 'user_set_image.fcgi' }));
+  assert.equal(face.known, true);
+  assert.match(face.message, /Nenhum rosto foi encontrado/);
+  assert.match(face.detail, /Face not detected/);
+
+  // sem tratativa: a mensagem traz o erro do módulo
+  const odd = explainError(dev('load_objects.fcgi', 500, { error: 'Segmentation fault in module X' }, 'Segmentation fault in module X'));
+  assert.equal(odd.known, false);
+  assert.match(odd.message, /sem tratativa específica/);
+  assert.match(odd.message, /Segmentation fault in module X/);
+  assert.match(odd.detail, /load_objects\.fcgi · HTTP 500/);
+
+  const oddFace = explainError(new FaceEnrollError([{ code: 99, message: 'Algo novo' }], {}));
+  assert.equal(oddFace.known, false);
+  assert.match(oddFace.message, /Algo novo/);
+
+  const internal = explainError(new Error('boom'));
+  assert.equal(internal.known, false);
+  assert.match(internal.message, /Erro interno do sistema: boom/);
+});
+
+test('equipamento fora do ar: tratativa na API e na sincronização', async () => {
+  // porta livre: ninguém escutando, conexão recusada
+  const free = net.createServer();
+  await new Promise((r) => free.listen(0, '127.0.0.1', r));
+  const port = free.address().port;
+  await new Promise((r) => free.close(r));
+
+  const d = (await call('POST', '/api/devices', { name: 'Desligado', host: `127.0.0.1:${port}` })).body;
+  const r = await call('POST', `/api/devices/${d.id}/login`);
+  assert.equal(r.status, 502);
+  assert.equal(r.body.known, true);
+  assert.match(r.body.error, /recusou a conexão/);
+  assert.match(r.body.detail, /ECONNREFUSED/);
+
+  await call('POST', '/api/people', { registration: '7001', name: 'Erro Teste' });
+  const sync = (await call('POST', '/api/sync', { registrations: ['7001'], deviceIds: [d.id] })).body.results[0];
+  assert.equal(sync.ok, false);
+  assert.match(sync.error, /recusou a conexão/);
+  assert.match(sync.detail, /ECONNREFUSED/);
+  const person = (await call('GET', '/api/people')).body.find((p) => p.registration === '7001');
+  assert.match(person.syncs[d.id].detail, /ECONNREFUSED/);
+
+  await call('DELETE', '/api/people/7001');
+  await call('DELETE', `/api/devices/${d.id}`);
 });

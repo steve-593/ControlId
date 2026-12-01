@@ -7,7 +7,14 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 import { parse } from '../src/json.js';
-import { ControlIdError, ControlIdAuthError, ControlIdConnectionError, DuplicateCredentialError, DuplicateFaceError } from '../src/index.js';
+import {
+  ControlIdError,
+  ControlIdAuthError,
+  ControlIdConnectionError,
+  DuplicateCredentialError,
+  DuplicateFaceError,
+  explainError,
+} from '../src/index.js';
 
 export class HttpError extends Error {
   constructor(status, message, details) {
@@ -78,19 +85,23 @@ export function sendJson(res, status, body) {
   res.end(text);
 }
 
-/** Converte erros da biblioteca em resposta HTTP com mensagem legível. */
+/**
+ * Converte erros em resposta HTTP.
+ *   error   mensagem da tratativa (ou o erro do módulo, quando não há tratativa)
+ *   detail  resposta original do módulo, para investigação
+ *   known   se existe tratativa específica para o erro
+ */
 export function errorToResponse(err) {
-  if (err instanceof HttpError) return [err.status, { error: err.message, details: err.details }];
-  if (err instanceof ControlIdConnectionError) return [502, { error: err.message, kind: 'connection' }];
-  if (err instanceof ControlIdAuthError) return [401, { error: `Login recusado pelo equipamento: ${err.message}`, kind: 'auth' }];
-  if (err instanceof DuplicateCredentialError || err instanceof DuplicateFaceError) {
-    return [409, { error: err.message, kind: 'duplicate', owner: err.owner }];
-  }
-  if (err instanceof ControlIdError) {
-    return [502, { error: `Equipamento respondeu com erro: ${err.message}`, kind: 'device', endpoint: err.endpoint, status: err.status }];
-  }
-  if (err instanceof TypeError || err instanceof RangeError) return [400, { error: err.message }];
-  return [500, { error: err?.message ?? String(err) }];
+  if (err instanceof HttpError) return [err.status, { error: err.message, details: err.details, known: true }];
+  const { message, detail, known, kind } = explainError(err);
+  const body = { error: message, detail, known, kind };
+  if (err instanceof ControlIdError) Object.assign(body, { endpoint: err.endpoint ?? null, deviceStatus: err.status ?? null });
+  if (err instanceof ControlIdConnectionError) return [502, body];
+  if (err instanceof ControlIdAuthError) return [401, body];
+  if (err instanceof DuplicateCredentialError || err instanceof DuplicateFaceError) return [409, { ...body, owner: err.owner }];
+  if (err instanceof ControlIdError) return [502, body];
+  if (err instanceof TypeError || err instanceof RangeError) return [400, body];
+  return [500, body];
 }
 
 const MIME = {

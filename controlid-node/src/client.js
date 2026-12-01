@@ -24,6 +24,7 @@ import {
   DuplicateFaceError,
   FaceEnrollError,
 } from './errors.js';
+import { explainError } from './explain.js';
 
 /** Objetos cujo campo `value` é único no equipamento (documentação: List of Objects). */
 export const CREDENTIAL_OBJECTS = Object.freeze(['cards', 'qrcodes', 'uhf_tags', 'pins']);
@@ -197,7 +198,11 @@ export class ControlIdClient {
     try {
       resp = await fetch(url, init);
     } catch (err) {
-      const reason = err?.name === 'TimeoutError' ? `timeout após ${this.timeout} ms` : err?.cause?.code ?? err.message;
+      // o motivo real fica em err.cause (às vezes num AggregateError, com IPv4 e IPv6)
+      const cause = err?.cause;
+      const reason = err?.name === 'TimeoutError'
+        ? `timeout após ${this.timeout} ms`
+        : [cause?.code ?? cause?.errors?.[0]?.code, cause?.message ?? cause?.errors?.[0]?.message].filter(Boolean).join(' ') || err.message;
       throw new ControlIdConnectionError(`Sem comunicação com ${this.baseUrl} (${endpoint}): ${reason}`, { endpoint });
     }
 
@@ -587,11 +592,14 @@ export class ControlIdClient {
         report.face = { status: 'created', result: await this.setUserImage(userId, face, { match: faceMatch }) };
       } catch (err) {
         if (onDuplicate === OnDuplicate.THROW) throw err;
+        const explained = explainError(err);
         report.face = {
           status: err instanceof DuplicateFaceError ? 'duplicate' : 'error',
           owner: err.owner,
           errors: err.errors,
-          message: err.message,
+          message: explained.message,
+          detail: explained.detail,
+          known: explained.known,
         };
       }
     }

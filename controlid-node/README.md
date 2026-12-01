@@ -151,6 +151,21 @@ dono atual e grava no usuário) ou `throw` (interrompe aquele usuário).
 - A documentação não define o formato do erro de cartão duplicado. Em qualquer falha ao gravar uma credencial, o
   sistema consulta o equipamento para saber se o valor já existe e com quem.
 
+## Mensagens de erro
+
+Todo erro aparece na tela com a **tratativa**: o que aconteceu e o que fazer. Abaixo dela, em **Detalhe técnico
+(resposta do módulo)**, fica a resposta original do equipamento (endpoint, status HTTP, código e corpo), para
+investigação. O detalhe também aparece ao passar o mouse nas etiquetas de sincronização.
+
+Há tratativa específica para: equipamento sem resposta, conexão recusada, endereço não encontrado, rede inacessível,
+porta inválida, conexão interrompida, certificado HTTPS, usuário/senha incorretos, sessão expirada, cartão/QR/tag/PIN
+de outro usuário, rosto já cadastrado, foto recusada (sem rosto, mais de um rosto, desfocada, distante, inclinada,
+iluminação, formato), matrícula repetida, registro duplicado, recurso não suportado pelo modelo/firmware, equipamento
+ocupado e memória cheia.
+
+Quando o erro não tem tratativa, a mensagem diz **"sem tratativa específica"** e traz o erro do módulo como veio.
+As regras ficam em `src/explain.js`; para criar uma tratativa nova, acrescente a regra lá.
+
 ## Estrutura
 
 ```

@@ -3,7 +3,7 @@
  * tags UHF, QR Codes, PIN e foto) e a sincronização com os equipamentos.
  */
 
-import { cardInputToValue, CARD_FORMATS, describeCardValue, OnDuplicate } from '../src/index.js';
+import { cardInputToValue, CARD_FORMATS, describeCardValue, OnDuplicate, explainError } from '../src/index.js';
 import { sameInt, toInt64 } from '../src/json.js';
 import { HttpError } from './http.js';
 import { DEFAULT_SCHEDULE_ID, syncScheduleToDevice, assignUserSchedule } from './schedules.js';
@@ -128,7 +128,7 @@ export class PeopleService {
             scheduleCache.set(scheduleId, run);
             run.then(
               () => scheduleResults.push({ deviceId, scheduleId, ok: true }),
-              (err) => scheduleResults.push({ deviceId, scheduleId, ok: false, error: err.message }),
+              (err) => scheduleResults.push({ deviceId, scheduleId, ok: false, ...failure(err) }),
             );
           }
           return scheduleCache.get(scheduleId);
@@ -139,7 +139,7 @@ export class PeopleService {
           const ctx = { onDuplicate, prune, ensureSchedule, managedNames, schedule: this.schedules.find(scheduleOf(person)) };
           results.push(await syncOne(client, person, ctx).then(
             (report) => ({ deviceId, registration: person.registration, ok: report.ok, report }),
-            (err) => ({ deviceId, registration: person.registration, ok: false, error: err.message, owner: err.owner }),
+            (err) => ({ deviceId, registration: person.registration, ok: false, ...failure(err), owner: err.owner }),
           ));
         }
         return results;
@@ -154,7 +154,7 @@ export class PeopleService {
         const p = data.people.find((x) => x.registration === r.registration);
         if (!p) continue;
         p.syncs ??= {};
-        p.syncs[r.deviceId] = { at, ok: r.ok, error: r.error ?? summarize(r.report) };
+        p.syncs[r.deviceId] = { at, ok: r.ok, error: r.error ?? summarize(r.report), detail: r.detail ?? detailOf(r.report) };
       }
     });
     return results;
@@ -171,7 +171,7 @@ export class PeopleService {
           if (user) await client.deleteUser(user.id);
           results.push({ deviceId, registration, ok: true, removed: Boolean(user) });
         } catch (err) {
-          results.push({ deviceId, registration, ok: false, error: err.message });
+          results.push({ deviceId, registration, ok: false, ...failure(err) });
         }
       }
     }
@@ -272,7 +272,8 @@ export async function syncOne(client, person, { onDuplicate, prune, ensureSchedu
     await assignUserSchedule(client, report.userId, accessRuleId, managedNames);
     report.schedule = { status: 'ok', name: schedule.name };
   } catch (err) {
-    report.schedule = { status: 'error', name: schedule.name, message: err.message };
+    const { error, detail, known } = failure(err);
+    report.schedule = { status: 'error', name: schedule.name, message: error, detail, known };
     report.ok = false;
   }
   return report;
@@ -378,6 +379,21 @@ function summarize(report) {
   if (report.face && report.face.status !== 'created') parts.push(`foto: ${report.face.message ?? report.face.status}`);
   if (report.schedule?.status === 'error') parts.push(`horário ${report.schedule.name}: ${report.schedule.message}`);
   return parts.join('; ') || null;
+}
+
+/** Campos de erro dos resultados: mensagem da tratativa, detalhe do módulo e se há tratativa. */
+export function failure(err) {
+  const { message, detail, known } = explainError(err);
+  return { error: message, detail, known };
+}
+
+/** Detalhes técnicos (resposta do módulo) das falhas parciais de um relatório. */
+function detailOf(report) {
+  if (!report) return null;
+  const parts = [];
+  if (report.face?.detail && report.face.status !== 'created') parts.push(`foto: ${report.face.detail}`);
+  if (report.schedule?.detail) parts.push(`horário: ${report.schedule.detail}`);
+  return parts.join(' | ') || null;
 }
 
 const unique = (arr) => [...new Set(arr)];
