@@ -7,7 +7,7 @@ import net from 'node:net';
 import { startMockDevice } from './mock-device.js';
 import { createApp } from '../server/app.js';
 import { credentialText } from '../server/people.js';
-import { ControlIdClient, describeOwner, hexToCardValue, describeHex, cardInputToValue, explainError, ControlIdError, ControlIdConnectionError, FaceEnrollError } from '../src/index.js';
+import { ControlIdClient, describeOwner, isForeignKeyError, hexToCardValue, describeHex, cardInputToValue, explainError, ControlIdError, ControlIdConnectionError, FaceEnrollError } from '../src/index.js';
 
 let dev, app, base, dataDir, deviceId;
 
@@ -254,8 +254,13 @@ test('tratativa de erros: mensagem nossa quando conhecida, erro do módulo quand
   assert.match(unique.detail, /create_objects\.fcgi · HTTP 400/);
   assert.match(unique.detail, /UNIQUE constraint failed: users\.registration/);
 
-  const fk = explainError(dev('create_objects.fcgi', 400, { error: 'FOREIGN KEY constraint failed' }, 'FOREIGN KEY constraint failed'));
-  assert.match(fk.message, /não existe mais no equipamento/);
+  const fkText = 'constraint failed: foreign key constraint failed';
+  const fk = explainError(dev('create_objects.fcgi', 400, { error: fkText }, fkText));
+  assert.equal(fk.known, true);
+  assert.match(fk.message, /ressincroniza os horários e o usuário e tenta de novo/);
+  assert.match(fk.detail, /constraint failed: foreign key constraint failed/);
+  assert.equal(isForeignKeyError(dev('create_objects.fcgi', 400, { error: fkText }, fkText)), true);
+  assert.equal(isForeignKeyError(dev('create_objects.fcgi', 400, { error: 'UNIQUE constraint failed: x' }, 'UNIQUE constraint failed: x')), false);
 
   const missing = explainError(dev('x.fcgi', 404, 'not found', 'not found'));
   assert.match(missing.message, /não tem a função x\.fcgi/);
@@ -365,4 +370,53 @@ test('resultado mostra o cartão como foi cadastrado e o número gravado no equi
   await call('POST', '/api/unsync', { registrations: ['7003', '7004'], deviceIds: [deviceId] });
   await call('DELETE', '/api/people/7003');
   await call('DELETE', '/api/people/7004');
+});
+
+test('foreign key na sincronização: ressincroniza horários e usuário e tenta de novo', async () => {
+  const sched = (await call('POST', '/api/schedules', { name: 'FK Comercial', spans: [{ start: '08:00', end: '18:00', mon: true }] })).body;
+  await call('POST', '/api/people', { registration: '7010', name: 'FK Teste', scheduleId: sched.id, cards: [{ number: '220,1', format: 'w26' }] });
+  // primeira sincronização deixa o horário e o usuário no equipamento
+  assert.equal((await call('POST', '/api/sync', { registrations: ['7010'], deviceIds: [deviceId] })).body.results[0].ok, true);
+  // vínculo usuário↔regra apagado por fora, para o sistema precisar recriá-lo
+  const unlink = () => { dev.db.user_access_rules.length = 0; };
+
+  // erro uma vez ao vincular o usuário à regra de acesso: a tratativa resolve
+  unlink();
+  dev.state.failNext.push({ object: 'user_access_rules', times: 1 });
+  let r = (await call('POST', '/api/sync', { registrations: ['7010'], deviceIds: [deviceId] })).body.results[0];
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.recovery.retryOk, true);
+  const names = r.recovery.schedules.map((s) => s.name);
+  assert.ok(names.includes('FK Comercial'), names.join());
+  assert.ok(r.recovery.schedules.every((s) => s.ok));
+  assert.equal('foreignKey' in r, false);
+  assert.equal(dev.db.user_access_rules.length, 1, 'vínculo recriado na nova tentativa');
+  let person = (await call('GET', '/api/people')).body.find((p) => p.registration === '7010');
+  assert.match(person.syncs[deviceId].error, /foreign key: horários ressincronizados .*FK Comercial.*nova tentativa concluída/);
+
+  // erro ao gravar o cartão (fora da etapa de horário): também ressincroniza e tenta de novo
+  dev.db.cards.length = 0;
+  dev.state.failNext.push({ object: 'cards', times: 1 });
+  r = (await call('POST', '/api/sync', { registrations: ['7010'], deviceIds: [deviceId] })).body.results[0];
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.recovery.retryOk, true);
+  assert.equal(dev.db.cards.length, 1);
+
+  // erro persistente: tenta uma vez só e mostra a tratativa com a falha
+  unlink();
+  dev.state.failNext.push({ object: 'user_access_rules', times: 2 });
+  r = (await call('POST', '/api/sync', { registrations: ['7010'], deviceIds: [deviceId] })).body.results[0];
+  assert.equal(r.ok, false);
+  assert.equal(r.recovery.retryOk, false);
+  assert.equal(r.recovery.foreignKeyAgain, true);
+  assert.match(r.report.schedule.message, /ressincroniza os horários/);
+  assert.match(r.report.schedule.detail, /constraint failed: foreign key constraint failed/);
+  person = (await call('GET', '/api/people')).body.find((p) => p.registration === '7010');
+  assert.match(person.syncs[deviceId].error, /nova tentativa também falhou/);
+  assert.equal(dev.state.failNext.at(-1).times, 0, 'tenta de novo uma vez só');
+  dev.state.failNext.length = 0;
+
+  await call('POST', '/api/unsync', { registrations: ['7010'], deviceIds: [deviceId] });
+  await call('DELETE', '/api/people/7010');
+  await call('DELETE', `/api/schedules/${sched.id}`);
 });

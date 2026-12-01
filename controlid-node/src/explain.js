@@ -29,6 +29,15 @@ import {
 
 export const CREDENTIAL_LABELS = Object.freeze({ cards: 'Cartão', qrcodes: 'QR Code', uhf_tags: 'Tag UHF', pins: 'PIN' });
 
+/**
+ * "constraint failed: foreign key constraint failed": o equipamento recusou um vínculo
+ * com um registro que não existe nele (regra de acesso, horário ou usuário).
+ */
+export function isForeignKeyError(err) {
+  if (!(err instanceof ControlIdError) || err instanceof ControlIdConnectionError) return false;
+  return /foreign key/i.test(`${err.message} ${compact(err.body) ?? ''}`);
+}
+
 /** @returns {ExplainedError} */
 export function explainError(err) {
   if (err instanceof DuplicateCredentialError) return explainDuplicateCredential(err);
@@ -184,7 +193,9 @@ const DEVICE_RULES = [
   [/UNIQUE constraint failed: users\.registration/i, () => 'Já existe outro usuário com esta matrícula no equipamento.'],
   [/UNIQUE constraint failed: ([\w.]+)/i, (m) => `O equipamento já tem um registro igual (${m[1]}). Atualize a consulta e tente de novo.`],
   [/UNIQUE|duplicat|already exist/i, () => 'O equipamento já tem um registro igual. Atualize a consulta e tente de novo.'],
-  [/FOREIGN KEY/i, () => 'O registro depende de outro que não existe mais no equipamento (por exemplo, usuário apagado durante a operação). Sincronize de novo.'],
+  [/FOREIGN KEY/i, () => 'O equipamento recusou um vínculo com um registro que não existe nele (horário, regra de acesso ou usuário). ' +
+    'Na sincronização de usuários o sistema já ressincroniza os horários e o usuário e tenta de novo sozinho; ' +
+    'se o erro continuar depois disso, verifique os horários na Consulta no equipamento.'],
   [/NOT NULL constraint failed: ([\w.]+)/i, (m) => `O equipamento exige um campo que não foi enviado (${m[1]}). Pode ser diferença de firmware.`],
   [/invalid object|no such table|unknown object/i, () => 'Este modelo ou firmware não tem esse recurso (objeto não existe no equipamento).'],
   [/no such column|has no column|unknown (field|column)|invalid (field|column)/i, () => 'Este modelo ou firmware não reconhece um dos campos enviados. Pode ser necessário atualizar o firmware.'],

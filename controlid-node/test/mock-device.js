@@ -29,7 +29,16 @@ export function startMockDevice({ login = 'admin', password = 'admin', duplicate
   seq.portals = 1;
   // tabelas de vínculo não têm id
   const LINK_TABLES = new Set(['access_rule_time_zones', 'user_access_rules', 'portal_access_rules']);
-  const state = { duplicateErrorFormat, calls: [] };
+  // failNext: [{ object, times, error }] faz create_objects do objeto falhar `times` vezes
+  const state = { duplicateErrorFormat, calls: [], failNext: [] };
+  const FK_ERROR = { error: 'constraint failed: foreign key constraint failed' };
+  // chaves estrangeiras das tabelas de vínculo
+  const FOREIGN_KEYS = {
+    user_access_rules: { user_id: 'users', access_rule_id: 'access_rules' },
+    access_rule_time_zones: { access_rule_id: 'access_rules', time_zone_id: 'time_zones' },
+    portal_access_rules: { portal_id: 'portals', access_rule_id: 'access_rules' },
+    time_spans: { time_zone_id: 'time_zones' },
+  };
 
   const matches = (row, where = {}) =>
     Object.entries(where).every(([k, v]) => (typeof v === 'object' && v !== null && !(typeof v === 'bigint') ? true : sameInt(row[k], v) || row[k] === v));
@@ -82,6 +91,16 @@ export function startMockDevice({ login = 'admin', password = 'admin', duplicate
     const where = b.where?.[b.object];
 
     if (ep === 'create_objects.fcgi') {
+      const injected = state.failNext.find((f) => f.object === b.object && f.times > 0);
+      if (injected) {
+        injected.times--;
+        return send(400, injected.error ?? FK_ERROR);
+      }
+      for (const v of b.values) {
+        for (const [col, ref] of Object.entries(FOREIGN_KEYS[b.object] ?? {})) {
+          if (col in v && !db[ref].some((r) => sameInt(r.id, v[col]))) return send(400, FK_ERROR);
+        }
+      }
       const ids = [];
       for (const v of b.values) {
         if ('value' in v && table.some((r) => sameInt(r.value, v.value) || r.value === v.value)) {

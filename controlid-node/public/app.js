@@ -489,13 +489,28 @@ function credentialText(c) {
   return c.display ? `${label} ${c.display} – ${value}` : `${label} ${value}`;
 }
 
+/** Tratativa do erro de foreign key: horários ressincronizados e resultado da nova tentativa. */
+function recoveryHtml(rec) {
+  const items = rec.schedules.map((s) => `<li>${esc(s.name)}: ${s.ok ? 'ressincronizado' : errorHtml(s.error, s.detail)}</li>`).join('');
+  const outcome = rec.retryOk
+    ? 'Nova tentativa concluída.'
+    : rec.foreignKeyAgain
+      ? 'Nova tentativa falhou com o mesmo erro.'
+      : 'Nova tentativa falhou (veja abaixo).';
+  return `<div class="recovery">Erro de foreign key no equipamento (constraint failed: foreign key constraint failed). ` +
+    `Tratativa: horários do equipamento e do usuário ressincronizados e usuário sincronizado de novo. <strong>${outcome}</strong>` +
+    `${rec.error ? `<div>Não foi possível listar os horários do equipamento: ${errorHtml(rec.error, rec.detail)}</div>` : ''}` +
+    `<ul>${items || '<li>nenhum horário a reenviar</li>'}</ul></div>`;
+}
+
 const deviceName = (id) => state.devices.find((d) => d.id === id)?.name ?? id;
 const personName = (reg) => state.people.find((p) => p.registration === reg)?.name ?? reg;
 
 function renderSyncResults(results, title) {
   $('#sync-result').innerHTML = `<h2>${esc(title)}</h2>` + results.map((r) => {
     const head = `<strong>${esc(personName(r.registration))}</strong> → ${esc(deviceName(r.deviceId))}`;
-    if (r.error) return `<div class="result fail">${head}: ${errorHtml(r.error, r.detail)}</div>`;
+    const recovery = r.recovery ? recoveryHtml(r.recovery) : '';
+    if (r.error) return `<div class="result fail">${head}: ${errorHtml(r.error, r.detail)}${recovery}</div>`;
     const rep = r.report;
     if (!rep) return `<div class="result">${head}: ${r.removed ? 'removido' : 'não estava no equipamento'}</div>`;
     const lines = rep.credentials.map((c) => {
@@ -510,7 +525,7 @@ function renderSyncResults(results, title) {
     if (rep.schedule) {
       lines.push(`<div>horário ${esc(rep.schedule.name)}: ${rep.schedule.status === 'ok' ? 'aplicado' : errorHtml(rep.schedule.message, rep.schedule.detail)}</div>`);
     }
-    return `<div class="result ${r.ok ? '' : 'warn'}">${head}: usuário ${rep.created ? 'criado' : 'atualizado'} (id ${esc(rep.userId)})${lines.join('')}</div>`;
+    return `<div class="result ${r.ok ? '' : 'warn'}">${head}: usuário ${rep.created ? 'criado' : 'atualizado'} (id ${esc(rep.userId)})${recovery}${lines.join('')}</div>`;
   }).join('');
 }
 

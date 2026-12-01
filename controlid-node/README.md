@@ -163,6 +163,11 @@ de outro usuário, rosto já cadastrado, foto recusada (sem rosto, mais de um ro
 iluminação, formato), matrícula repetida, registro duplicado, recurso não suportado pelo modelo/firmware, equipamento
 ocupado e memória cheia.
 
+**Erro de foreign key** (`constraint failed: foreign key constraint failed`) na sincronização de usuários: o sistema
+reenvia ao equipamento os horários do cadastro que já existem nele e o horário do usuário (time_zones, intervalos,
+regras de acesso e vínculos com as portas) e sincroniza o usuário de novo, uma única vez. O resultado mostra os
+horários reenviados e se a nova tentativa deu certo; isso também fica no histórico de sincronização do usuário.
+
 Quando o erro não tem tratativa, a mensagem diz **"sem tratativa específica"** e traz o erro do módulo como veio.
 As regras ficam em `src/explain.js`; para criar uma tratativa nova, acrescente a regra lá.
 

@@ -11,11 +11,12 @@ import {
   DuplicateCredentialError,
   OnDuplicate,
   explainError,
+  isForeignKeyError,
   describeOwner,
 } from '../src/index.js';
 import { sameInt, toInt64 } from '../src/json.js';
 import { HttpError } from './http.js';
-import { DEFAULT_SCHEDULE_ID, syncScheduleToDevice, assignUserSchedule } from './schedules.js';
+import { DEFAULT_SCHEDULE_ID, syncScheduleToDevice, assignUserSchedule, loadDeviceSchedules } from './schedules.js';
 
 const MAX_FACE_BYTES = 2 * 1024 * 1024;
 
@@ -130,26 +131,41 @@ export class PeopleService {
         const client = this.devices.client(deviceId);
         // cada horário é enviado uma vez por equipamento, antes do primeiro usuário que o usa
         const scheduleCache = new Map();
-        const ensureSchedule = (scheduleId) => {
-          if (!scheduleCache.has(scheduleId)) {
-            const schedule = this.schedules.get(scheduleId);
-            const run = syncScheduleToDevice(client, schedule);
-            scheduleCache.set(scheduleId, run);
-            run.then(
-              () => scheduleResults.push({ deviceId, scheduleId, ok: true }),
-              (err) => scheduleResults.push({ deviceId, scheduleId, ok: false, ...failure(err) }),
-            );
-          }
-          return scheduleCache.get(scheduleId);
+        const sendSchedule = (scheduleId) => {
+          const schedule = this.schedules.get(scheduleId);
+          const run = syncScheduleToDevice(client, schedule);
+          scheduleCache.set(scheduleId, run);
+          run.then(
+            () => scheduleResults.push({ deviceId, scheduleId, ok: true }),
+            (err) => scheduleResults.push({ deviceId, scheduleId, ok: false, ...failure(err) }),
+          );
+          return run;
+        };
+        const ensureSchedule = (scheduleId) => scheduleCache.get(scheduleId) ?? sendSchedule(scheduleId);
+
+        const attempt = (person) => {
+          const ctx = { onDuplicate, prune, ensureSchedule, managedNames, schedule: this.schedules.find(scheduleOf(person)) };
+          return syncOne(client, person, ctx).then(
+            (report) => ({ deviceId, registration: person.registration, ok: report.ok, report, foreignKey: Boolean(report.schedule?.foreignKey) }),
+            (err) => ({ deviceId, registration: person.registration, ok: false, ...failure(err), owner: err.owner, foreignKey: isForeignKeyError(err) }),
+          );
         };
 
         const results = [];
         for (const person of people) {
-          const ctx = { onDuplicate, prune, ensureSchedule, managedNames, schedule: this.schedules.find(scheduleOf(person)) };
-          results.push(await syncOne(client, person, ctx).then(
-            (report) => ({ deviceId, registration: person.registration, ok: report.ok, report }),
-            (err) => ({ deviceId, registration: person.registration, ok: false, ...failure(err), owner: err.owner }),
-          ));
+          let result = await attempt(person);
+          // "constraint failed: foreign key constraint failed": ressincroniza os horários
+          // do equipamento e o do usuário, e tenta o usuário de novo (uma vez)
+          if (result.foreignKey) {
+            const recovery = await resyncSchedulesOnDevice(client, this.schedules, scheduleOf(person), sendSchedule);
+            result = await attempt(person);
+            recovery.retryOk = result.ok;
+            recovery.foreignKeyAgain = result.foreignKey;
+            result.recovery = recovery;
+          }
+          delete result.foreignKey;
+          if (result.report?.schedule) delete result.report.schedule.foreignKey;
+          results.push(result);
         }
         return results;
       }),
@@ -163,7 +179,9 @@ export class PeopleService {
         const p = data.people.find((x) => x.registration === r.registration);
         if (!p) continue;
         p.syncs ??= {};
-        p.syncs[r.deviceId] = { at, ok: r.ok, error: r.error ?? summarize(r.report), detail: r.detail ?? detailOf(r.report) };
+        const note = r.recovery ? recoveryText(r.recovery) : null;
+        const error = r.error ?? summarize(r.report);
+        p.syncs[r.deviceId] = { at, ok: r.ok, error: [error, note].filter(Boolean).join(' | ') || null, detail: r.detail ?? detailOf(r.report) };
       }
     });
     return results;
@@ -290,10 +308,40 @@ export async function syncOne(client, person, { onDuplicate, prune, ensureSchedu
     report.schedule = { status: 'ok', name: schedule.name };
   } catch (err) {
     const { error, detail, known } = failure(err);
-    report.schedule = { status: 'error', name: schedule.name, message: error, detail, known };
+    report.schedule = { status: 'error', name: schedule.name, message: error, detail, known, foreignKey: isForeignKeyError(err) };
     report.ok = false;
   }
   return report;
+}
+
+/**
+ * Tratativa do erro de foreign key: reenvia ao equipamento os horários do cadastro
+ * que já existem nele (pelo nome) e o horário do usuário, refazendo time_zones,
+ * intervalos, regras de acesso e vínculos com as portas. Os IDs novos substituem
+ * os do cache, para os próximos usuários da mesma sincronização.
+ *
+ * @returns {Promise<{schedules: Array<{name: string, ok: boolean, error?: string, detail?: string}>, error?: string, detail?: string}>}
+ */
+export async function resyncSchedulesOnDevice(client, scheduleService, personScheduleId, sendSchedule) {
+  const recovery = { schedules: [] };
+  let onDevice = [];
+  try {
+    onDevice = await loadDeviceSchedules(client);
+  } catch (err) {
+    // sem a lista do equipamento, reenvia pelo menos o horário do usuário
+    Object.assign(recovery, failure(err));
+  }
+  const names = new Set(onDevice.map((s) => String(s.name).toLowerCase()));
+  const toSend = scheduleService.list().filter((s) => s.id === personScheduleId || names.has(s.name.toLowerCase()));
+  for (const s of toSend) {
+    try {
+      await sendSchedule(s.id);
+      recovery.schedules.push({ name: s.name, ok: true });
+    } catch (err) {
+      recovery.schedules.push({ name: s.name, ok: false, ...failure(err) });
+    }
+  }
+  return recovery;
 }
 
 /** Cadastros antigos não têm horário: usam o padrão. */
@@ -422,6 +470,16 @@ export function credentialText(c) {
   const label = CREDENTIAL_LABELS[c.object] ?? c.object;
   const value = c.object === 'pins' ? '****' : String(c.value);
   return c.display ? `${label} ${c.display} – ${value}` : `${label} ${value}`;
+}
+
+/** Resumo da tratativa de foreign key, para o histórico de sincronização. */
+export function recoveryText(rec) {
+  const sent = rec.schedules.filter((s) => s.ok).map((s) => s.name);
+  const failed = rec.schedules.filter((s) => !s.ok).map((s) => s.name);
+  const parts = [`erro de foreign key: horários ressincronizados (${sent.join(', ') || 'nenhum'})`];
+  if (failed.length) parts.push(`falharam: ${failed.join(', ')}`);
+  parts.push(rec.retryOk ? 'nova tentativa concluída' : 'nova tentativa também falhou');
+  return parts.join('; ');
 }
 
 /** Campos de erro dos resultados: mensagem da tratativa, detalhe do módulo e se há tratativa. */
