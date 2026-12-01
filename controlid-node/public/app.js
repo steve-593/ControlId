@@ -3,7 +3,7 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-const state = { config: null, devices: [], people: [], schedules: [], selected: new Set(), selectedSchedules: new Set() };
+const state = { config: null, companies: [], devices: [], people: [], schedules: [], selected: new Set(), selectedSchedules: new Set() };
 
 // ---------------------------------------------------------------------------
 // Utilitários
@@ -123,18 +123,40 @@ async function loadDevices() {
   renderDeviceChoices();
 }
 
+/** Equipamentos que passam no filtro de empresa e na busca. */
+function filteredDevices() {
+  const company = $('#device-filter-company').value;
+  const term = $('#device-search').value.trim().toLowerCase();
+  return state.devices.filter((d) => {
+    if (company === 'none' ? d.companyId : company && d.companyId !== company) return false;
+    return !term || [d.name, d.host, d.companyId, d.companyName].some((v) => v?.toLowerCase().includes(term));
+  });
+}
+
 function renderDevices() {
   const list = $('#device-list');
+  const count = $('#device-count');
   if (!state.devices.length) {
     list.innerHTML = '<p class="empty">Nenhum equipamento cadastrado.</p>';
+    count.textContent = '';
     return;
   }
-  list.innerHTML = state.devices.map((d) => `
+  const shown = filteredDevices();
+  count.textContent = shown.length === state.devices.length
+    ? `${shown.length} equipamento(s)`
+    : `${shown.length} de ${state.devices.length} equipamento(s)`;
+  if (!shown.length) {
+    list.innerHTML = '<p class="empty">Nenhum equipamento encontrado com esse filtro.</p>';
+    return;
+  }
+  list.innerHTML = shown.map((d) => `
     <div class="device" data-id="${d.id}">
       <div>
         <strong>${esc(d.name)}</strong>
         <span class="badge ${d.loggedIn ? 'on' : 'off'}" data-badge>${d.loggedIn ? 'sessão aberta' : 'desconectado'}</span>
-        <div class="meta">${esc(d.host)} · usuário ${esc(d.login)}${d.lastLoginAt ? ` · último login ${fmtDate(d.lastLoginAt)}` : ''}</div>
+        <div class="meta">${d.companyId
+          ? `<span class="company-tag">${esc(d.companyName ?? '?')} · ID ${esc(d.companyId)}</span>`
+          : '<span class="company-tag none">sem empresa</span>'} · ${esc(d.host)} · usuário ${esc(d.login)}${d.lastLoginAt ? ` · último login ${fmtDate(d.lastLoginAt)}` : ''}</div>
       </div>
       <div class="actions">
         ${d.loggedIn
@@ -187,6 +209,7 @@ function editDevice(d) {
   f.name.value = d.name;
   f.host.value = d.host;
   f.login.value = d.login;
+  f.companyId.value = d.companyId ?? '';
   f.password.value = '';
   $('#device-form-title').textContent = `Editar ${d.name}`;
   $('#device-pass-hint').hidden = false;
@@ -207,7 +230,7 @@ $('#device-cancel').addEventListener('click', resetDeviceForm);
 $('#device-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = e.target;
-  const body = { name: f.name.value, host: f.host.value, login: f.login.value, password: f.password.value };
+  const body = { name: f.name.value, host: f.host.value, companyId: f.companyId.value, login: f.login.value, password: f.password.value };
   busy(f.querySelector('[type=submit]'), async () => {
     if (f.id.value) await api('PUT', `/api/devices/${f.id.value}`, body);
     else await api('POST', '/api/devices', body);
@@ -217,18 +240,137 @@ $('#device-form').addEventListener('submit', (e) => {
   });
 });
 
+$('#device-filter-company').addEventListener('change', renderDevices);
+$('#device-search').addEventListener('input', renderDevices);
+
+// ---------------------------------------------------------------------------
+// Empresas
+// ---------------------------------------------------------------------------
+
+async function loadCompanies() {
+  state.companies = await api('GET', '/api/companies');
+  renderCompanies();
+  renderCompanyChoices();
+}
+
+function renderCompanies() {
+  const tbody = $('#company-list');
+  const term = $('#company-search').value.trim().toLowerCase();
+  const shown = state.companies.filter((c) => !term || c.name.toLowerCase().includes(term) || c.id.toLowerCase().includes(term));
+  if (!shown.length) {
+    const msg = state.companies.length ? 'Nenhuma empresa encontrada.' : 'Nenhuma empresa cadastrada.';
+    tbody.innerHTML = `<tr><td colspan="4" class="empty">${msg}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = shown.map((c) => `
+    <tr data-id="${esc(c.id)}">
+      <td class="mono">${esc(c.id)}</td>
+      <td>${esc(c.name)}</td>
+      <td>${c.deviceCount}</td>
+      <td class="nowrap">
+        <button class="small ghost" data-act="devices">Ver equipamentos</button>
+        <button class="small ghost" data-act="edit">Editar</button>
+        <button class="small ghost danger" data-act="delete">Excluir</button>
+      </td>
+    </tr>`).join('');
+}
+
+/** Opções de empresa no cadastro e no filtro de equipamentos. */
+function renderCompanyChoices() {
+  const options = state.companies.map((c) => `<option value="${esc(c.id)}">${esc(c.name)} (ID ${esc(c.id)})</option>`).join('');
+
+  const formSel = $('#device-company');
+  const formCurrent = formSel.value;
+  formSel.innerHTML = `<option value="">Sem empresa</option>${options}`;
+  if (state.companies.some((c) => c.id === formCurrent)) formSel.value = formCurrent;
+
+  const filter = $('#device-filter-company');
+  const filterCurrent = filter.value;
+  filter.innerHTML = `<option value="">Todas as empresas</option><option value="none">Sem empresa</option>${options}`;
+  if (filterCurrent === 'none' || state.companies.some((c) => c.id === filterCurrent)) filter.value = filterCurrent;
+}
+
+function showCompanyDevices(companyId) {
+  $('#device-filter-company').value = companyId;
+  $('#device-search').value = '';
+  renderDevices();
+  $('.tabs button[data-tab="devices"]').click();
+}
+
+$('#company-search').addEventListener('input', renderCompanies);
+
+$('#company-list').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-act]');
+  if (!btn) return;
+  const company = state.companies.find((c) => c.id === btn.closest('tr').dataset.id);
+  const act = btn.dataset.act;
+  if (act === 'devices') return showCompanyDevices(company.id);
+  if (act === 'edit') return editCompany(company);
+  if (act === 'delete') {
+    if (!confirm(`Excluir a empresa "${company.name}" (ID ${company.id})?`)) return;
+    busy(btn, async () => {
+      await api('DELETE', `/api/companies/${encodeURIComponent(company.id)}`);
+      toast('Empresa excluída');
+      if ($('#company-form').editing.value === company.id) resetCompanyForm();
+      await loadCompanies();
+    });
+  }
+});
+
+const COMPANY_ID_HINT = 'O ID é digitado manualmente (letras, números, ponto, hífen ou sublinhado) e não pode ser alterado depois.';
+
+function editCompany(c) {
+  const f = $('#company-form');
+  f.editing.value = c.id;
+  f.id.value = c.id;
+  f.id.readOnly = true;
+  f.name.value = c.name;
+  $('#company-form-title').textContent = `Editar ${c.name}`;
+  $('#company-id-hint').textContent = 'O ID da empresa não pode ser alterado.';
+  $('#company-cancel').hidden = false;
+  f.name.focus();
+}
+
+function resetCompanyForm() {
+  const f = $('#company-form');
+  f.reset();
+  f.editing.value = '';
+  f.id.readOnly = false;
+  $('#company-form-title').textContent = 'Nova empresa';
+  $('#company-id-hint').textContent = COMPANY_ID_HINT;
+  $('#company-cancel').hidden = true;
+}
+
+$('#company-cancel').addEventListener('click', resetCompanyForm);
+$('#company-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const editing = f.editing.value;
+  busy(f.querySelector('[type=submit]'), async () => {
+    if (editing) await api('PUT', `/api/companies/${encodeURIComponent(editing)}`, { name: f.name.value });
+    else await api('POST', '/api/companies', { id: f.id.value, name: f.name.value });
+    toast('Empresa salva');
+    resetCompanyForm();
+    await loadCompanies();
+    await loadDevices(); // o nome da empresa aparece nos equipamentos
+  });
+});
+
 /** Seleção de equipamentos na sincronização e na consulta. */
 function renderDeviceChoices() {
   for (const box of ['#sync-devices', '#schedule-devices']) {
     const checked = new Set($$(`${box} input:checked`).map((i) => i.value));
     $(box).innerHTML = state.devices.length
-      ? state.devices.map((d) => `<label><input type="checkbox" value="${d.id}" ${checked.has(d.id) ? 'checked' : ''}> ${esc(d.name)}</label>`).join('')
+      ? state.devices.map((d) => `<label><input type="checkbox" value="${d.id}" ${checked.has(d.id) ? 'checked' : ''}> ${esc(d.name)}${
+        d.companyName ? ` <span class="hint">· ${esc(d.companyName)}</span>` : ''}</label>`).join('')
       : '<span class="hint">Cadastre um equipamento primeiro.</span>';
   }
 
   const sel = $('#du-device');
   const current = sel.value;
-  sel.innerHTML = state.devices.map((d) => `<option value="${d.id}">${esc(d.name)} (${esc(d.host)})</option>`).join('');
+  sel.innerHTML = state.devices
+    .map((d) => `<option value="${d.id}">${esc(d.name)} (${esc(d.host)})${d.companyName ? ` · ${esc(d.companyName)}` : ''}</option>`)
+    .join('');
   if (state.devices.some((d) => d.id === current)) sel.value = current;
 }
 
@@ -741,6 +883,7 @@ $('#conv-hex').addEventListener('input', renderConverter);
     resetPersonForm();
     resetScheduleForm();
     renderConverter();
+    await loadCompanies();
     await loadDevices();
     await loadPeople();
     renderSchedules();

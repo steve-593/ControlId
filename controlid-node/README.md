@@ -3,7 +3,9 @@
 Interface web e API para cadastrar usuários e exportá-los para equipamentos Control iD (iDFace, iDFace Max, iDFlex,
 iDAccess…) pela **Access API**. Sem dependências externas: só Node.js 18.17 ou superior.
 
-- **Equipamentos**: cadastro (IP, usuário, senha), **login**, **logout**, verificação da sessão, abrir porta
+- **Empresas**: cadastro com nome e ID manual; cada equipamento pode ser vinculado a uma empresa
+- **Equipamentos**: cadastro (IP, usuário, senha, empresa), **login**, **logout**, verificação da sessão, abrir porta,
+  filtro por empresa
 - **Usuários**: matrícula, nome, horário de acesso, **cartões RFID** (hex ou Wiegand), tags UHF (EPC), QR Codes, PIN e foto
 - **Horários**: criação e sincronização, com os padrões **24 horas** e **Sem acesso** já cadastrados
 - **Sincronização** de um ou vários usuários com um ou vários equipamentos, deixando o equipamento igual ao cadastro
@@ -23,7 +25,7 @@ Abra http://127.0.0.1:3000.
 |------------------|-------------|-------------------------------------------------------------------|
 | `PORT`           | `3000`      | porta da interface                                                |
 | `HOST`           | `127.0.0.1` | use `0.0.0.0` para acessar de outras máquinas                     |
-| `DATA_DIR`       | `./data`    | onde ficam `devices.json`, `people.json` e `schedules.json`       |
+| `DATA_DIR`       | `./data`    | onde ficam `devices.json`, `companies.json`, `people.json` e `schedules.json` |
 | `APP_USER`       | `admin`     | usuário da autenticação básica da interface                       |
 | `APP_PASSWORD`   | (vazio)     | senha da interface; **vazio = sem senha**. Defina ao usar `HOST=0.0.0.0` |
 | `DEVICE_TIMEOUT` | `15000`     | tempo máximo (ms) de cada requisição ao equipamento               |
@@ -34,13 +36,17 @@ Abra http://127.0.0.1:3000.
 
 ## Fluxo de uso
 
-1. **Equipamentos**: cadastre o equipamento e clique em **Login**. O sistema mantém a sessão aberta até o **Logout**
+1. **Empresas** (opcional): cadastre a empresa com nome e ID. O ID é digitado manualmente (até 32 letras, números,
+   ponto, hífen ou sublinhado) e não pode ser alterado depois; o nome pode. Uma empresa só pode ser excluída quando
+   não tiver equipamentos vinculados. **Ver equipamentos** abre a lista de equipamentos já filtrada pela empresa.
+2. **Equipamentos**: cadastre o equipamento, escolha a empresa (ou deixe **Sem empresa**) e clique em **Login**.
+   A lista pode ser filtrada por empresa (inclusive **Sem empresa**) e pesquisada por nome, IP ou empresa. O sistema mantém a sessão aberta até o **Logout**
    (se ela expirar, o login é refeito sozinho na próxima operação). Ao parar o servidor (Ctrl+C), todas as sessões
    são encerradas.
-2. **Horários** (opcional): crie os horários além dos padrões.
-3. **Usuários**: informe matrícula, nome e horário de acesso (padrão: 24 horas). Em cada cartão, escolha o tipo (Hex ou Wiegand) e digite o número. Embaixo
+3. **Horários** (opcional): crie os horários além dos padrões.
+4. **Usuários**: informe matrícula, nome e horário de acesso (padrão: 24 horas). Em cada cartão, escolha o tipo (Hex ou Wiegand) e digite o número. Embaixo
    aparece o número que será gravado no equipamento.
-4. Marque os usuários na lista, marque os equipamentos de destino e clique em **Sincronizar selecionados**. O resultado
+5. Marque os usuários na lista, marque os equipamentos de destino e clique em **Sincronizar selecionados**. O resultado
    mostra o que foi gravado, o que já estava e quais cartões pertencem a outro usuário (com nome e matrícula do dono).
 
 Com a opção **remover do equipamento credenciais que não estão no cadastro** (padrão), um cartão retirado do cadastro
@@ -98,9 +104,14 @@ Todas as respostas são JSON. Números de cartão vão como string (evita perda 
 
 | Método | Rota                                   | Descrição                                                   |
 |--------|----------------------------------------|-------------------------------------------------------------|
-| GET    | `/api/devices`                         | lista equipamentos (sem a senha)                            |
-| POST   | `/api/devices`                         | `{name, host, login, password}`                             |
-| PUT    | `/api/devices/:id`                     | edita (senha vazia mantém a atual)                          |
+| GET    | `/api/companies`                       | lista empresas, com `deviceCount`                           |
+| POST   | `/api/companies`                       | `{id, name}` (ID manual, único)                             |
+| PUT    | `/api/companies/:id`                   | `{name}` (o ID não muda)                                    |
+| DELETE | `/api/companies/:id`                   | exclui (409 se houver equipamento vinculado)                |
+| GET    | `/api/companies/:id/devices`           | equipamentos da empresa                                     |
+| GET    | `/api/devices?companyId=&search=`      | lista equipamentos (sem a senha); `companyId=none` = sem empresa |
+| POST   | `/api/devices`                         | `{name, host, login, password, companyId}`                  |
+| PUT    | `/api/devices/:id`                     | edita (senha vazia mantém a atual; `companyId: ""` desvincula) |
 | DELETE | `/api/devices/:id`                     | exclui do sistema (não mexe no equipamento)                 |
 | POST   | `/api/devices/:id/login`               | abre sessão no equipamento                                  |
 | POST   | `/api/devices/:id/logout`              | encerra a sessão                                            |
@@ -155,7 +166,7 @@ dono atual e grava no usuário) ou `throw` (interrompe aquele usuário).
 
 ```
 public/          interface web (HTML, CSS, JS puro)
-server/          servidor HTTP, cadastro de equipamentos e pessoas, sincronização
+server/          servidor HTTP, cadastro de empresas, equipamentos e pessoas, sincronização
 src/             biblioteca cliente da Access API (pode ser usada sem a interface)
 test/            testes contra um simulador de equipamento (test/mock-device.js)
 examples/        uso da biblioteca por script
