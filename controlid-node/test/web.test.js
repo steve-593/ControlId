@@ -288,6 +288,19 @@ test('cria horário, sincroniza e troca o horário do usuário', async () => {
   dev.db.time_spans = dev.db.time_spans.filter((x) => x.time_zone_id !== 900);
 });
 
+test('consulta as informações do sistema do equipamento', async () => {
+  const r = await call('GET', `/api/devices/${deviceId}/system`);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.info.version, '9.9.9');
+  assert.equal(r.body.info.serial, 'XX0000/000000');
+  assert.equal(String(r.body.info.device_id), '123456789');
+  assert.equal(r.body.info.network.mac, '00:00:5E:00:53:01');
+  assert.equal(r.body.counts.portals, 1);
+  assert.equal(typeof r.body.counts.users, 'number');
+  assert.ok(r.body.serverTime);
+  assert.equal((await call('GET', '/api/devices/xyz/system')).status, 404);
+});
+
 test('rotas desconhecidas e equipamento inexistente', async () => {
   assert.equal((await call('GET', '/api/nada')).status, 404);
   assert.equal((await call('POST', '/api/devices/xyz/login')).status, 404);

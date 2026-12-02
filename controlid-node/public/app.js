@@ -245,7 +245,7 @@ function renderDeviceChoices() {
       : '<span class="hint">Cadastre um equipamento primeiro.</span>';
   }
 
-  for (const sel of [$('#du-device'), $('#sd-device')]) {
+  for (const sel of [$('#du-device'), $('#sd-device'), $('#sys-device')]) {
     const current = sel.value;
     sel.innerHTML = state.devices.map((d) => `<option value="${d.id}">${esc(d.name)} (${esc(d.host)})</option>`).join('');
     if (state.devices.some((d) => d.id === current)) sel.value = current;
@@ -759,6 +759,133 @@ $('#sd-import-all').addEventListener('click', (e) => {
   if (!confirm('Importar para o cadastro todos os horários que estão só neste equipamento?')) return;
   busy(e.currentTarget, () => importDeviceSchedules([]));
 });
+
+// ---------------------------------------------------------------------------
+// Sistema
+// ---------------------------------------------------------------------------
+
+const fmtBytes = (n) => {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return '';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log(v || 1) / Math.log(1024))));
+  return `${(v / 1024 ** i).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} ${units[i]}`;
+};
+
+const fmtBool = (v) => (v === true || v === 1 || v === '1' ? 'Sim' : v === false || v === 0 || v === '0' ? 'Não' : String(v));
+
+function fmtUptime(u) {
+  if (!u || typeof u !== 'object') return u == null ? '' : String(u);
+  const p = (n) => String(Number(n) || 0).padStart(2, '0');
+  return `${Number(u.days) || 0} dia(s), ${p(u.hours)}:${p(u.minutes)}:${p(u.seconds)}`;
+}
+
+/** Relógio do equipamento (Unix) e a diferença para o relógio do servidor. */
+function fmtDeviceClock(unix, serverIso) {
+  const t = Number(unix);
+  if (!Number.isFinite(t) || !t) return '';
+  const shown = esc(new Date(t * 1000).toLocaleString('pt-BR'));
+  const diff = Math.round(t - new Date(serverIso).getTime() / 1000);
+  const abs = Math.abs(diff);
+  if (abs < 60) return shown;
+  const h = Math.floor(abs / 3600);
+  const m = Math.round((abs % 3600) / 60);
+  return `${shown} <span class="badge warn">${diff > 0 ? 'adiantado' : 'atrasado'} ${h ? `${h} h ` : ''}${m} min</span>`;
+}
+
+function memoryHtml(m) {
+  if (!m || m.total == null) return '';
+  const total = Number(m.total);
+  const used = total - Number(m.free ?? 0);
+  const pct = total ? Math.round((used / total) * 100) : 0;
+  return `${esc(fmtBytes(used))} de ${esc(fmtBytes(total))} em uso (${pct}%)<div class="meter"><span class="${pct >= 85 ? 'high' : ''}" style="width:${pct}%"></span></div>`;
+}
+
+/**
+ * Campos conhecidos de system_information.fcgi, por bloco:
+ * [caminho, rótulo, formatação (texto), monoespaçado, formatação que devolve HTML]
+ */
+const SYSTEM_SECTIONS = [
+  ['Identificação', [
+    ['version', 'Versão do firmware', null, true],
+    ['serial', 'Número de série', null, true],
+    ['device_id', 'Device ID', null, true],
+  ]],
+  ['Rede', [
+    ['network.mac', 'MAC', null, true],
+    ['network.ip', 'IP', null, true],
+    ['network.netmask', 'Máscara', null, true],
+    ['network.gateway', 'Gateway', null, true],
+    ['network.dns_primary', 'DNS primário', null, true],
+    ['network.dns_secondary', 'DNS secundário', null, true],
+    ['network.hostname', 'Hostname', null, true],
+    ['network.custom_hostname_enabled', 'Hostname personalizado', fmtBool],
+    ['network.web_server_port', 'Porta do servidor web', null, true],
+    ['network.ssl_enabled', 'HTTPS (SSL)', fmtBool],
+    ['network.self_signed_certificate', 'Certificado autoassinado', fmtBool],
+  ]],
+  ['Estado', [
+    ['online', 'Modo online', fmtBool],
+    ['uptime', 'Ligado há', fmtUptime],
+    ['time', 'Relógio do equipamento', null, false, fmtDeviceClock],
+    ['license.available', 'Licença disponível', fmtBool],
+    ['license.timeout', 'Expiração da licença'],
+  ]],
+  ['Memória', [
+    ['memory.disk', 'Armazenamento', null, false, memoryHtml],
+    ['memory.ram', 'RAM', null, false, memoryHtml],
+  ]],
+];
+
+const COUNT_LABELS = { users: 'Usuários', cards: 'Cartões', qrcodes: 'QR Codes', uhf_tags: 'Tags UHF', pins: 'PINs', time_zones: 'Horários', access_rules: 'Regras de acesso', portals: 'Portas' };
+
+const getPath = (obj, p) => p.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
+
+/** Achata a resposta em "a.b.c" -> valor. */
+function flatten(obj, prefix = '', out = {}) {
+  for (const [k, v] of Object.entries(obj ?? {})) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === 'object' && !Array.isArray(v)) flatten(v, key, out);
+    else out[key] = v;
+  }
+  return out;
+}
+
+/** Consulta as informações do sistema do equipamento escolhido. */
+async function loadSystemInfo() {
+  const deviceId = $('#sys-device').value;
+  if (!deviceId) throw new Error('Cadastre um equipamento primeiro');
+  const { info, counts, serverTime } = await api('GET', `/api/devices/${encodeURIComponent(deviceId)}/system`);
+
+  const shownPaths = SYSTEM_SECTIONS.flatMap(([, fields]) => fields.map(([p]) => p));
+  const blocks = SYSTEM_SECTIONS.map(([title, fields]) => {
+    const rows = fields.map(([p, label, fmt, mono, html]) => {
+      const v = getPath(info, p);
+      if (v === undefined || v === null || v === '') return '';
+      const out = html ? html(v, serverTime) : esc(fmt ? fmt(v) : typeof v === 'object' ? JSON.stringify(v) : v);
+      return out ? `<dt>${esc(label)}</dt><dd class="${mono ? 'mono' : ''}">${out}</dd>` : '';
+    }).join('');
+    return rows ? `<div class="info-block"><h3>${esc(title)}</h3><dl>${rows}</dl></div>` : '';
+  });
+
+  const countRows = Object.entries(counts).filter(([, n]) => n !== null)
+    .map(([k, n]) => `<dt>${esc(COUNT_LABELS[k] ?? k)}</dt><dd>${Number(n).toLocaleString('pt-BR')}</dd>`).join('');
+  if (countRows) blocks.push(`<div class="info-block"><h3>Cadastros no equipamento</h3><dl>${countRows}</dl></div>`);
+
+  // o que o modelo devolver além dos campos conhecidos
+  const isShown = (key) => shownPaths.some((p) => key === p || key.startsWith(`${p}.`));
+  const others = Object.entries(flatten(info)).filter(([k]) => !isShown(k));
+  if (others.length) {
+    blocks.push(`<div class="info-block"><h3>Outras informações</h3><dl>${others.map(([k, v]) =>
+      `<dt>${esc(k)}</dt><dd class="mono">${esc(Array.isArray(v) ? JSON.stringify(v) : v)}</dd>`).join('')}</dl></div>`);
+  }
+
+  $('#sys-result').innerHTML = `<div class="info-grid">${blocks.join('')}</div>
+    <details class="raw-json"><summary>Resposta completa do equipamento (JSON)</summary><pre><code>${esc(JSON.stringify(info, null, 2))}</code></pre></details>`;
+  $('#sys-info').textContent = `${deviceName(deviceId)} · consultado em ${fmtDate(serverTime)}`;
+}
+
+$('#sys-load').addEventListener('click', (e) => busy(e.currentTarget, loadSystemInfo));
 
 // ---------------------------------------------------------------------------
 // Consulta no equipamento

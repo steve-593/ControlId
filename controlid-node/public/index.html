@@ -15,6 +15,7 @@
       <button role="tab" data-tab="schedules">Horários</button>
       <button role="tab" data-tab="device-users">Consulta no equipamento</button>
       <button role="tab" data-tab="converter">Conversor de cartão</button>
+      <button role="tab" data-tab="system">Sistema</button>
     </nav>
   </header>
 
@@ -219,6 +220,21 @@
     </section>
 
     <!-- ================= Conversor ================= -->
+    <!-- ================= Sistema ================= -->
+    <section id="tab-system" class="tab">
+      <div class="card">
+        <div class="card-head">
+          <h2>Informações do sistema</h2>
+          <div class="row tight">
+            <select id="sys-device" aria-label="Equipamento"></select>
+            <button type="button" id="sys-load" class="primary">Consultar</button>
+          </div>
+        </div>
+        <p id="sys-info" class="hint">Escolha um equipamento e clique em Consultar para ver firmware, número de série, rede, memória e outros dados do aparelho.</p>
+        <div id="sys-result"></div>
+      </div>
+    </section>
+
     <section id="tab-converter" class="tab">
       <div class="card narrow">
         <h2>Conversor de cartão hexadecimal</h2>

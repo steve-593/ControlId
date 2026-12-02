@@ -63,6 +63,18 @@ main { padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
   min-width: 0;
 }
 .section-gap { margin-top: 20px; }
+.info-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.info-block { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+.info-block h3 { font-size: 13px; margin: 0 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.info-block dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+.info-block dt { color: var(--muted); }
+.info-block dd { margin: 0; overflow-wrap: anywhere; }
+.info-block dd.mono { font-family: ui-monospace, Consolas, monospace; }
+.meter { height: 6px; background: var(--border); border-radius: 3px; margin-top: 3px; overflow: hidden; }
+.meter > span { display: block; height: 100%; background: var(--ok); }
+.meter > span.high { background: var(--warn); }
+.raw-json { margin-top: 16px; }
+.raw-json pre { max-height: 400px; overflow: auto; font-size: 12px; }
 .card.narrow { max-width: 720px; }
 .card h2 { font-size: 15px; margin: 0 0 12px; }
 .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }

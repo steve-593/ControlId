@@ -84,6 +84,19 @@ export function startMockDevice({ login = 'admin', password = 'admin', duplicate
     }
     if (ep === 'user_destroy_image.fcgi') return send(200, {});
     if (ep === 'execute_actions.fcgi') return send(200, {});
+    if (ep === 'system_information.fcgi') {
+      return send(200, {
+        uptime: { days: 1, hours: 2, minutes: 3, seconds: 4 },
+        time: Math.floor(Date.now() / 1000),
+        memory: { disk: { free: 600000000, total: 1000000000 }, ram: { free: 200000000, total: 500000000 } },
+        license: { available: true, timeout: 0 },
+        version: '9.9.9',
+        online: true,
+        serial: 'XX0000/000000',
+        device_id: 123456789,
+        network: { mac: '00:00:5E:00:53:01', ip: '192.0.2.10', netmask: '255.255.255.0', gateway: '192.0.2.1', web_server_port: 80, ssl_enabled: false },
+      });
+    }
 
     const b = parse(raw.toString() || '{}');
     const table = db[b.object];

@@ -72,6 +72,7 @@ A interface tem cinco abas:
 | **Horários** | Criação de horários de acesso (intervalos por dia da semana e feriados) e envio aos equipamentos. **24 horas** e **Sem acesso** já vêm cadastrados. **Consulta** dos horários gravados em um equipamento, comparando com o cadastro. |
 | **Consulta no equipamento** | Lista os usuários que estão no equipamento, com cartões, tags, QR e PIN; procura o dono de um cartão; importa usuários para o cadastro; exclui usuários do equipamento. |
 | **Conversor de cartão** | Mostra todas as leituras possíveis de um número hexadecimal (Hex, Hex invertido, Wiegand 26/34). |
+| **Sistema** | Consulta as informações do equipamento: versão do firmware, número de série, device ID, rede (MAC, IP, máscara, gateway, DNS, porta, HTTPS), modo online, tempo ligado, relógio, licença, uso de armazenamento e RAM e quantidade de cadastros (usuários, cartões, horários...). Campos extras do modelo aparecem em *Outras informações*, e a resposta completa fica disponível em JSON. |
 
 ### Fluxo de uso
 
@@ -390,6 +391,7 @@ de 2^53. Com `APP_PASSWORD` definida, todas as rotas exigem autenticação bási
 | GET    | `/api/devices/:id/card-owner?number=&format=` | dono do cartão no equipamento |
 | POST   | `/api/devices/:id/open-door` | `{door}` |
 | POST   | `/api/devices/:id/import` | traz os usuários do equipamento para o cadastro |
+| GET    | `/api/devices/:id/system` | `{info, counts, serverTime}`: `info` é a resposta de `system_information.fcgi` (firmware, serial, device ID, rede, memória...); `counts` é a quantidade de registros por objeto (`null` se o modelo não tiver o objeto) |
 | GET    | `/api/devices/:id/schedules` | horários existentes no equipamento |
 | GET    | `/api/devices/:id/schedules/consult` | horários do equipamento com regras de acesso, nº de usuários e comparação com o cadastro (`local.status`: `igual`/`diferente`, `null` = só no equipamento); `missing[]` = do cadastro e ausentes no equipamento |
 | POST   | `/api/devices/:id/schedules/import` | `{zoneIds[]}` importa para o cadastro horários que estão só no equipamento (vazio = todos); devolve `imported[]` e `skipped[]` |
@@ -502,7 +504,8 @@ erro de duplicidade e falhas programadas (`state.failNext`) para testar as trata
     │   ├── store.js             persistência em JSON
     │   ├── devices.js           cadastro de equipamentos e sessões
     │   ├── people.js            cadastro de usuários, sincronização, importação, tratativa de foreign key
-    │   └── schedules.js         horários e envio ao equipamento
+    │   ├── schedules.js         horários e envio ao equipamento
+    │   └── system.js            informações do sistema do equipamento (aba Sistema)
     ├── src/
     │   ├── client.js            cliente da Access API
     │   ├── explain.js           tratativas de erro

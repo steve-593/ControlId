@@ -17,6 +17,7 @@ import {
 import { JsonStore } from './store.js';
 import { DeviceRegistry } from './devices.js';
 import { PeopleService, loadDeviceSnapshot, deviceUserToPublic } from './people.js';
+import { loadSystemInfo } from './system.js';
 import { ScheduleService, loadDeviceSchedules, DAY_KEYS, DEFAULT_SCHEDULE_ID } from './schedules.js';
 import { Router, HttpError, readJsonBody, sendJson, errorToResponse, serveStatic, checkBasicAuth } from './http.js';
 
@@ -128,6 +129,8 @@ function buildRouter(devices, people, schedules) {
   r.post('/api/devices/:id/open-door', async ({ params, body }) => {
     await devices.client(params.id).openDoor(Number(body.door ?? 1));
   });
+
+  r.get('/api/devices/:id/system', ({ params }) => loadSystemInfo(devices.client(params.id)));
 
   r.post('/api/devices/:id/import', ({ params }) => people.importFromDevice(params.id));
 

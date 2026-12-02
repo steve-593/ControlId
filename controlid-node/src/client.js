@@ -10,6 +10,7 @@
  *   POST /modify_objects.fcgi       {object, values, where} -> {changes}
  *   POST /destroy_objects.fcgi      {object, where} -> {changes}
  *   POST /execute_actions.fcgi      {actions[]}
+ *   POST /system_information.fcgi   -> {version, serial, device_id, network, memory, uptime, time, ...}
  *   POST /user_set_image.fcgi       ?user_id&timestamp&match  (octet-stream)
  *   GET  /user_get_image.fcgi       ?user_id&get_timestamp
  *   POST /user_destroy_image.fcgi   {user_id | user_ids | dangling | all}
@@ -296,6 +297,20 @@ export class ControlIdClient {
 
   async executeActions(actions) {
     return this.request('execute_actions.fcgi', { body: { actions } });
+  }
+
+  // ========================================================================
+  // Sistema
+  // ========================================================================
+
+  /**
+   * Informações do equipamento: firmware (`version`), `serial`, `device_id`,
+   * `network` (ip, mac, máscara, gateway, DNS, porta web, SSL), `memory`
+   * (disco e RAM), `uptime`, `time` (relógio, Unix), `online`, `license`...
+   * Os campos variam conforme o modelo e a versão do firmware.
+   */
+  async getSystemInformation() {
+    return (await this.request('system_information.fcgi', { body: {} })) ?? {};
   }
 
   /**
