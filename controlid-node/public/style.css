@@ -73,6 +73,10 @@ main { padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
 .meter { height: 6px; background: var(--border); border-radius: 3px; margin-top: 3px; overflow: hidden; }
 .meter > span { display: block; height: 100%; background: var(--ok); }
 .meter > span.high { background: var(--warn); }
+.info-block.wide { grid-column: 1 / -1; }
+/* até 3 colunas; em telas estreitas cai para 2 ou 1 */
+.info-block dl.cols-3 { display: block; columns: 3 260px; column-gap: 28px; }
+.info-block dl.cols-3 > div { display: grid; grid-template-columns: max-content 1fr; gap: 12px; break-inside: avoid; margin-bottom: 4px; }
 .raw-json { margin-top: 16px; }
 .raw-json pre { max-height: 400px; overflow: auto; font-size: 12px; }
 .card.narrow { max-width: 720px; }

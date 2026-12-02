@@ -876,8 +876,9 @@ async function loadSystemInfo() {
   const isShown = (key) => shownPaths.some((p) => key === p || key.startsWith(`${p}.`));
   const others = Object.entries(flatten(info)).filter(([k]) => !isShown(k));
   if (others.length) {
-    blocks.push(`<div class="info-block"><h3>Outras informações</h3><dl>${others.map(([k, v]) =>
-      `<dt>${esc(k)}</dt><dd class="mono">${esc(Array.isArray(v) ? JSON.stringify(v) : v)}</dd>`).join('')}</dl></div>`);
+    // largura total e 3 colunas de pares campo/valor, para não ficar uma lista comprida
+    blocks.push(`<div class="info-block wide"><h3>Outras informações</h3><dl class="cols-3">${others.map(([k, v]) =>
+      `<div><dt>${esc(k)}</dt><dd class="mono">${esc(Array.isArray(v) ? JSON.stringify(v) : v)}</dd></div>`).join('')}</dl></div>`);
   }
 
   $('#sys-result').innerHTML = `<div class="info-grid">${blocks.join('')}</div>
