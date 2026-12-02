@@ -62,6 +62,7 @@ main { padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px;
   min-width: 0;
 }
+.section-gap { margin-top: 20px; }
 .card.narrow { max-width: 720px; }
 .card h2 { font-size: 15px; margin: 0 0 12px; }
 .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }

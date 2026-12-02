@@ -69,7 +69,7 @@ A interface tem cinco abas:
 |-----|-----------|
 | **Equipamentos** | Cadastro (nome, IP/URL, usuário, senha), **login**, **logout**, verificação da sessão e abertura de porta. |
 | **Usuários** | Cadastro local: matrícula, nome, horário de acesso, **cartões RFID** (Hex ou Wiegand), tags UHF, QR Codes, PIN e foto. Seleção de usuários e equipamentos para **sincronizar** ou **remover dos equipamentos**. |
-| **Horários** | Criação de horários de acesso (intervalos por dia da semana e feriados) e envio aos equipamentos. **24 horas** e **Sem acesso** já vêm cadastrados. |
+| **Horários** | Criação de horários de acesso (intervalos por dia da semana e feriados) e envio aos equipamentos. **24 horas** e **Sem acesso** já vêm cadastrados. **Consulta** dos horários gravados em um equipamento, comparando com o cadastro. |
 | **Consulta no equipamento** | Lista os usuários que estão no equipamento, com cartões, tags, QR e PIN; procura o dono de um cartão; importa usuários para o cadastro; exclui usuários do equipamento. |
 | **Conversor de cartão** | Mostra todas as leituras possíveis de um número hexadecimal (Hex, Hex invertido, Wiegand 26/34). |
 
@@ -322,6 +322,12 @@ flowchart LR
 - **Sem acesso** funciona porque a regra não tem intervalo. Se o usuário tiver outra regra de permissão criada fora
   deste sistema, ela ainda libera o acesso.
 - Excluir um horário do cadastro não apaga nada do equipamento. Um horário em uso não pode ser excluído.
+- **Horários no equipamento** (aba Horários): escolha o equipamento e clique em **Consultar** para ver os horários
+  gravados nele, com intervalos, regras de acesso e número de usuários. A coluna *Cadastro* indica se o horário é
+  igual ao do cadastro, tem intervalos diferentes (sincronize para corrigir) ou só existe no equipamento.
+  Os que estão só no equipamento podem ser trazidos para o cadastro com **Importar horário** (um) ou
+  **Importar os que estão só no equipamento** (todos). Intervalos sem dia marcado são descartados; um horário sem
+  intervalos é importado assim mesmo e bloqueia sempre.
 - Os feriados em si (`holidays`) são cadastrados no equipamento; aqui só se marca se o intervalo vale nos tipos 1–3.
 
 ---
@@ -385,6 +391,8 @@ de 2^53. Com `APP_PASSWORD` definida, todas as rotas exigem autenticação bási
 | POST   | `/api/devices/:id/open-door` | `{door}` |
 | POST   | `/api/devices/:id/import` | traz os usuários do equipamento para o cadastro |
 | GET    | `/api/devices/:id/schedules` | horários existentes no equipamento |
+| GET    | `/api/devices/:id/schedules/consult` | horários do equipamento com regras de acesso, nº de usuários e comparação com o cadastro (`local.status`: `igual`/`diferente`, `null` = só no equipamento); `missing[]` = do cadastro e ausentes no equipamento |
+| POST   | `/api/devices/:id/schedules/import` | `{zoneIds[]}` importa para o cadastro horários que estão só no equipamento (vazio = todos); devolve `imported[]` e `skipped[]` |
 | GET    | `/api/schedules` | horários do cadastro (padrões com `builtin: true`) |
 | POST   | `/api/schedules` | `{name, spans: [{start: "08:00", end: "18:00", mon: true, …}]}` |
 | PUT    | `/api/schedules/:id` | altera (padrões não podem ser alterados) |

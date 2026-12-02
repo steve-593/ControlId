@@ -132,6 +132,8 @@ function buildRouter(devices, people, schedules) {
   r.post('/api/devices/:id/import', ({ params }) => people.importFromDevice(params.id));
 
   r.get('/api/devices/:id/schedules', ({ params }) => loadDeviceSchedules(devices.client(params.id)));
+  r.get('/api/devices/:id/schedules/consult', ({ params }) => schedules.consultDevice(params.id));
+  r.post('/api/devices/:id/schedules/import', ({ params, body }) => schedules.importFromDevice(params.id, list(body.zoneIds)));
 
   // ---- Horários --------------------------------------------------------------
   r.get('/api/schedules', () => schedules.list());

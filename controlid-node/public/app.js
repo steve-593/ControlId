@@ -245,10 +245,11 @@ function renderDeviceChoices() {
       : '<span class="hint">Cadastre um equipamento primeiro.</span>';
   }
 
-  const sel = $('#du-device');
-  const current = sel.value;
-  sel.innerHTML = state.devices.map((d) => `<option value="${d.id}">${esc(d.name)} (${esc(d.host)})</option>`).join('');
-  if (state.devices.some((d) => d.id === current)) sel.value = current;
+  for (const sel of [$('#du-device'), $('#sd-device')]) {
+    const current = sel.value;
+    sel.innerHTML = state.devices.map((d) => `<option value="${d.id}">${esc(d.name)} (${esc(d.host)})</option>`).join('');
+    if (state.devices.some((d) => d.id === current)) sel.value = current;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -705,6 +706,59 @@ $('#schedule-sync-btn').addEventListener('click', (e) => busy(e.currentTarget, a
   toast(fails ? `${fails} de ${results.length} com problema` : 'Horários sincronizados', fails ? 'error' : 'ok');
   await Promise.all([loadSchedules(), loadDevices()]);
 }));
+
+/** Consulta os horários cadastrados no equipamento escolhido e compara com o cadastro. */
+async function loadDeviceSchedules() {
+  const deviceId = $('#sd-device').value;
+  if (!deviceId) throw new Error('Cadastre um equipamento primeiro');
+  const { schedules, missing } = await api('GET', `/api/devices/${encodeURIComponent(deviceId)}/schedules/consult`);
+
+  const LOCAL_BADGE = {
+    igual: '<span class="badge on">igual ao cadastro</span>',
+    diferente: '<span class="badge warn" title="Os intervalos não batem com o cadastro. Sincronize o horário para corrigir.">intervalos diferentes</span>',
+  };
+  $('#sd-list').innerHTML = schedules.map((s) => `
+    <tr data-zone="${esc(s.id)}">
+      <td>${esc(s.id)}</td>
+      <td>${esc(s.name)}</td>
+      <td>${s.spans.length ? s.spans.map((x) => `<div class="span-summary">${esc(describeSpan(x))}</div>`).join('') : '<span class="hint">nenhum (bloqueia sempre)</span>'}</td>
+      <td>${s.rules.length ? s.rules.map((r) => `<div>${esc(r.name)} <span class="hint">#${esc(r.id)}${r.type === 1 ? '' : ` · tipo ${esc(r.type)}`}</span></div>`).join('') : '<span class="hint">nenhuma</span>'}</td>
+      <td>${s.users}</td>
+      <td>${s.local ? LOCAL_BADGE[s.local.status] : '<span class="badge off">só no equipamento</span>'}</td>
+      <td class="nowrap">${s.local ? '' : '<button class="small ghost" data-act="import" title="Copiar este horário para o cadastro local">Importar horário</button>'}</td>
+    </tr>`).join('');
+  $('#sd-table').hidden = !schedules.length;
+  $('#sd-import-all').hidden = !schedules.some((s) => !s.local);
+
+  const info = [`${schedules.length} horário(s) em ${deviceName(deviceId)}.`];
+  if (missing.length) info.push(`Do cadastro, não estão no equipamento: ${missing.map((m) => m.name).join(', ')}.`);
+  $('#sd-info').textContent = info.join(' ');
+}
+
+$('#sd-load').addEventListener('click', (e) => busy(e.currentTarget, loadDeviceSchedules));
+
+/** Importa para o cadastro horários que estão só no equipamento (zoneIds vazio = todos). */
+async function importDeviceSchedules(zoneIds) {
+  const deviceId = $('#sd-device').value;
+  const { imported, skipped } = await api('POST', `/api/devices/${encodeURIComponent(deviceId)}/schedules/import`, { zoneIds });
+  const dropped = imported.reduce((n, i) => n + i.dropped, 0);
+  const msg = [`${imported.length} horário(s) importado(s)`];
+  if (dropped) msg.push(`${dropped} intervalo(s) sem dia marcado descartado(s)`);
+  if (skipped.length) msg.push(`não importado(s): ${skipped.map((s) => `${s.name} (${s.error})`).join('; ')}`);
+  toast(msg.join(' · '), skipped.length ? 'error' : 'ok');
+  await loadSchedules();
+  await loadDeviceSchedules();
+}
+
+$('#sd-list').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-act="import"]');
+  if (btn) busy(btn, () => importDeviceSchedules([btn.closest('tr').dataset.zone]));
+});
+
+$('#sd-import-all').addEventListener('click', (e) => {
+  if (!confirm('Importar para o cadastro todos os horários que estão só neste equipamento?')) return;
+  busy(e.currentTarget, () => importDeviceSchedules([]));
+});
 
 // ---------------------------------------------------------------------------
 // Consulta no equipamento

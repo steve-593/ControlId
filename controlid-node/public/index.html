@@ -171,6 +171,22 @@
           <div id="schedule-result"></div>
         </div>
       </div>
+
+      <div class="card section-gap">
+        <div class="card-head">
+          <h2>Horários no equipamento</h2>
+          <div class="row tight">
+            <select id="sd-device" aria-label="Equipamento"></select>
+            <button type="button" id="sd-load" class="primary">Consultar</button>
+            <button type="button" id="sd-import-all" class="ghost" hidden>Importar os que estão só no equipamento</button>
+          </div>
+        </div>
+        <p id="sd-info" class="hint">Escolha um equipamento e clique em Consultar para ver os horários gravados nele.</p>
+        <table class="table" id="sd-table" hidden>
+          <thead><tr><th>ID</th><th>Nome</th><th>Intervalos</th><th>Regras de acesso</th><th>Usuários</th><th>Cadastro</th><th></th></tr></thead>
+          <tbody id="sd-list"></tbody>
+        </table>
+      </div>
     </section>
 
     <!-- ================= Consulta no equipamento ================= -->

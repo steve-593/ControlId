@@ -75,14 +75,15 @@ export class ScheduleService {
     return s;
   }
 
-  async save(input, id) {
+  /** @param {{allowEmpty?: boolean, syncs?: object}} [opts]  usados na importação do equipamento */
+  async save(input, id, { allowEmpty = false, syncs } = {}) {
     const current = id ? this.get(id) : null;
     if (current?.builtin) throw new HttpError(400, `"${current.name}" é um horário padrão e não pode ser alterado`);
-    const schedule = normalizeSchedule(input);
+    const schedule = normalizeSchedule(input, { allowEmpty });
     const clash = this.store.data.schedules.find((s) => s.id !== id && s.name.toLowerCase() === schedule.name.toLowerCase());
     if (clash) throw new HttpError(409, `Já existe um horário chamado "${clash.name}"`);
 
-    const saved = { id: current?.id ?? randomUUID(), ...schedule, builtin: false, updatedAt: new Date().toISOString(), syncs: current?.syncs ?? {} };
+    const saved = { id: current?.id ?? randomUUID(), ...schedule, builtin: false, updatedAt: new Date().toISOString(), syncs: syncs ?? current?.syncs ?? {} };
     await this.store.update((data) => {
       const i = data.schedules.findIndex((s) => s.id === saved.id);
       if (i >= 0) data.schedules[i] = saved;
@@ -131,6 +132,95 @@ export class ScheduleService {
     ).flat();
     await this.recordSyncs(results);
     return results;
+  }
+
+  /**
+   * Consulta os horários cadastrados no equipamento e compara com o cadastro local.
+   *
+   * Para cada time_zone: intervalos, regras de acesso que o usam, quantos
+   * usuários têm essas regras e a situação em relação ao cadastro (pelo nome):
+   *   igual       mesmo nome e mesmos intervalos
+   *   diferente   mesmo nome, intervalos diferentes (sincronize para corrigir)
+   *   null        só existe no equipamento
+   *
+   * @returns {Promise<{schedules: object[], missing: {id: string, name: string}[]}>}
+   *   missing: horários do cadastro que não estão no equipamento
+   */
+  async consultDevice(deviceId) {
+    const client = this.devices.client(deviceId);
+    const optional = (object) => client.loadObjects(object).catch(() => []); // modelos sem o objeto
+    const [zones, spans, ruleZones, rules, userRules] = await Promise.all([
+      client.loadObjects('time_zones'),
+      client.loadObjects('time_spans'),
+      optional('access_rule_time_zones'),
+      optional('access_rules'),
+      optional('user_access_rules'),
+    ]);
+
+    const byName = new Map(this.list().map((s) => [s.name.toLowerCase(), s]));
+    const seen = new Set();
+    const schedules = zones
+      .map((z) => {
+        const zoneSpans = spans.filter((s) => sameInt(s.time_zone_id, z.id));
+        const zoneRules = rules
+          .filter((r) => ruleZones.some((l) => sameInt(l.time_zone_id, z.id) && sameInt(l.access_rule_id, r.id)))
+          .map((r) => ({ id: String(r.id), name: r.name, type: Number(r.type) }));
+        const users = new Set(userRules.filter((u) => zoneRules.some((r) => sameInt(u.access_rule_id, r.id))).map((u) => String(u.user_id)));
+
+        const local = byName.get(String(z.name ?? '').toLowerCase());
+        if (local) seen.add(local.id);
+        const status = local ? (spansKey(local.spans.map(spanToDevice)) === spansKey(zoneSpans) ? 'igual' : 'diferente') : null;
+
+        return {
+          id: String(z.id),
+          name: z.name,
+          spans: zoneSpans.map(spanFromDevice),
+          rules: zoneRules,
+          users: users.size,
+          local: local ? { id: local.id, name: local.name, status } : null,
+        };
+      })
+      .sort((a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
+
+    const missing = this.list().filter((s) => !seen.has(s.id)).map((s) => ({ id: s.id, name: s.name }));
+    return { schedules, missing };
+  }
+
+  /**
+   * Importa para o cadastro horários que existem só no equipamento.
+   * Intervalos sem nenhum dia marcado são descartados (nunca valem); um horário
+   * sem intervalos é importado assim mesmo (bloqueia sempre, como "Sem acesso").
+   *
+   * @param {string[]} [zoneIds]  ids de time_zones; vazio = todos os que estão só no equipamento
+   */
+  async importFromDevice(deviceId, zoneIds = []) {
+    const { schedules } = await this.consultDevice(deviceId);
+    const wanted = new Set(zoneIds.map(String));
+    const candidates = schedules.filter((z) => (wanted.size ? wanted.has(z.id) : !z.local));
+    for (const id of wanted) {
+      if (!schedules.some((z) => z.id === id)) throw new HttpError(404, `Horário ${id} não encontrado no equipamento`);
+    }
+
+    const imported = [];
+    const skipped = [];
+    for (const z of candidates) {
+      if (z.local) {
+        skipped.push({ zoneId: z.id, name: z.name, error: `Já existe no cadastro como "${z.local.name}"` });
+        continue;
+      }
+      try {
+        const spans = z.spans.filter((s) => DAY_KEYS.some((k) => s[k]));
+        const at = new Date().toISOString();
+        const saved = await this.save({ name: z.name, spans }, undefined, {
+          allowEmpty: true,
+          syncs: { [deviceId]: { at, ok: true, error: null, detail: null } },
+        });
+        imported.push({ zoneId: z.id, name: saved.name, id: saved.id, spans: spans.length, dropped: z.spans.length - spans.length });
+      } catch (err) {
+        skipped.push({ zoneId: z.id, name: z.name, error: err.message });
+      }
+    }
+    return { imported, skipped };
   }
 
   async recordSyncs(results) {
@@ -274,7 +364,19 @@ function spanFromDevice(s) {
   };
 }
 
-function normalizeSchedule(input) {
+/**
+ * Chave para comparar listas de intervalos no formato do equipamento (ordem não importa).
+ * Intervalos sem nenhum dia marcado nunca valem e ficam de fora.
+ */
+function spansKey(spans) {
+  return spans
+    .filter((s) => DAY_KEYS.some((k) => Number(s[k]) === 1))
+    .map((s) => [Number(s.start), Number(s.end), ...DAY_KEYS.map((k) => (Number(s[k]) === 1 ? 1 : 0))].join(','))
+    .sort()
+    .join('|');
+}
+
+function normalizeSchedule(input, { allowEmpty = false } = {}) {
   const name = String(input?.name ?? '').trim();
   if (!name) throw new HttpError(400, 'Nome do horário é obrigatório');
   if (name.length > 64) throw new HttpError(400, 'Nome do horário com mais de 64 caracteres');
@@ -286,6 +388,6 @@ function normalizeSchedule(input) {
     if (!DAY_KEYS.some((k) => span[k])) throw new HttpError(400, `Intervalo ${i + 1}: marque ao menos um dia`);
     return span;
   });
-  if (!spans.length) throw new HttpError(400, 'Inclua ao menos um intervalo (para bloquear tudo, use o horário padrão "Sem acesso")');
+  if (!spans.length && !allowEmpty) throw new HttpError(400, 'Inclua ao menos um intervalo (para bloquear tudo, use o horário padrão "Sem acesso")');
   return { name, spans };
 }

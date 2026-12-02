@@ -236,6 +236,56 @@ test('cria horário, sincroniza e troca o horário do usuário', async () => {
 
   const onDevice = (await call('GET', `/api/devices/${deviceId}/schedules`)).body;
   assert.equal(onDevice.find((z) => z.name === 'Comercial').spans[0].end, '18:00');
+
+  // consulta com regras, usuários e comparação com o cadastro
+  dev.db.time_zones.push({ id: 900, name: 'Criado no equipamento' });
+  const consult = (await call('GET', `/api/devices/${deviceId}/schedules/consult`)).body;
+  const tz24 = consult.schedules.find((z) => z.name === '24 horas');
+  assert.equal(tz24.local.status, 'igual');
+  assert.equal(tz24.rules[0].name, '24 horas');
+  assert.ok(tz24.users >= 1);
+  assert.equal(consult.schedules.find((z) => z.name === 'Comercial').local, null); // excluído do cadastro
+  assert.equal(consult.schedules.find((z) => z.name === 'Criado no equipamento').local, null);
+  assert.deepEqual(consult.missing, []);
+
+  const tz24Id = dev.db.time_zones.find((z) => z.name === '24 horas').id;
+  const span24 = dev.db.time_spans.find((x) => x.time_zone_id === tz24Id);
+  span24.end = 3600;
+  const changed = (await call('GET', `/api/devices/${deviceId}/schedules/consult`)).body;
+  assert.equal(changed.schedules.find((z) => z.name === '24 horas').local.status, 'diferente');
+  span24.end = 86399;
+
+  // importar horários que estão só no equipamento
+  dev.db.time_spans.push(
+    { id: 9001, time_zone_id: 900, start: 28800, end: 43199, mon: 1, tue: 1, wed: 0, thu: 0, fri: 0, sat: 0, sun: 0, hol1: 0, hol2: 0, hol3: 0 },
+    { id: 9002, time_zone_id: 900, start: 50000, end: 60000, mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0, sun: 0, hol1: 0, hol2: 0, hol3: 0 },
+  );
+  assert.equal((await call('POST', `/api/devices/${deviceId}/schedules/import`, { zoneIds: ['99999'] })).status, 404);
+  const imp = (await call('POST', `/api/devices/${deviceId}/schedules/import`, { zoneIds: ['900'] })).body;
+  assert.equal(imp.imported.length, 1);
+  assert.equal(imp.imported[0].dropped, 1); // intervalo sem dia
+  const local = (await call('GET', '/api/schedules')).body.find((s) => s.name === 'Criado no equipamento');
+  assert.deepEqual(local.spans.map((s) => [s.start, s.end, s.mon, s.wed]), [['08:00', '11:59', true, false]]);
+  assert.equal(local.syncs[deviceId].ok, true);
+  const after = (await call('GET', `/api/devices/${deviceId}/schedules/consult`)).body;
+  assert.equal(after.schedules.find((z) => z.name === 'Criado no equipamento').local.status, 'igual');
+
+  // pedido explícito de um horário já cadastrado: não importa
+  const tz24Again = (await call('POST', `/api/devices/${deviceId}/schedules/import`, { zoneIds: [String(tz24Id)] })).body;
+  assert.equal(tz24Again.imported.length, 0);
+  assert.match(tz24Again.skipped[0].error, /Já existe no cadastro/);
+
+  // "todos": só os que estão só no equipamento (Comercial foi excluído do cadastro)
+  const all = (await call('POST', `/api/devices/${deviceId}/schedules/import`, {})).body;
+  assert.deepEqual(all.imported.map((i) => i.name), ['Comercial']);
+  assert.deepEqual(all.skipped, []);
+
+  for (const name of ['Criado no equipamento', 'Comercial']) {
+    const s = (await call('GET', '/api/schedules')).body.find((x) => x.name === name);
+    assert.equal((await call('DELETE', `/api/schedules/${s.id}`)).status, 200);
+  }
+  dev.db.time_zones = dev.db.time_zones.filter((z) => z.id !== 900);
+  dev.db.time_spans = dev.db.time_spans.filter((x) => x.time_zone_id !== 900);
 });
 
 test('rotas desconhecidas e equipamento inexistente', async () => {
