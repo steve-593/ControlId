@@ -245,6 +245,11 @@ function renderDeviceChoices() {
       : '<span class="hint">Cadastre um equipamento primeiro.</span>';
   }
 
+  const liveSel = $('#live-device');
+  const liveCurrent = liveSel.value;
+  liveSel.innerHTML = `<option value="">Todos os equipamentos</option>${state.devices.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}`;
+  liveSel.value = state.devices.some((d) => d.id === liveCurrent) ? liveCurrent : '';
+
   for (const sel of [$('#du-device'), $('#sd-device'), $('#sys-device'), $('#mon-device')]) {
     const current = sel.value;
     sel.innerHTML = state.devices.map((d) => `<option value="${d.id}">${esc(d.name)} (${esc(d.host)})</option>`).join('');
@@ -1006,6 +1011,116 @@ $('#mon-disable').addEventListener('click', (e) => {
 });
 
 // ---------------------------------------------------------------------------
+// Eventos ao vivo (notificações recebidas do monitor)
+// ---------------------------------------------------------------------------
+
+const live = { entries: [], paused: false, source: null, max: 300 };
+const HARDWARE_KINDS = new Set(['door', 'secbox', 'catra']);
+
+function liveVisible(e) {
+  const device = $('#live-device').value;
+  const kind = $('#live-kind').value;
+  if (device && e.deviceId !== device) return false;
+  if (e.kind === 'alive' && !$('#live-alive').checked) return false;
+  if (kind === 'access') return e.kind === 'access';
+  if (kind === 'hardware') return HARDWARE_KINDS.has(e.kind);
+  if (kind === 'other') return e.kind !== 'access' && !HARDWARE_KINDS.has(e.kind);
+  return true;
+}
+
+function liveRow(e, fresh) {
+  const d = e.details ?? {};
+  const when = new Date(e.time ?? e.receivedAt).toLocaleString('pt-BR');
+  const device = e.deviceName ?? `${e.source}${e.deviceSerialId ? ` · ID ${e.deviceSerialId}` : ''} (não cadastrado)`;
+  const user = e.kind === 'access' && d.userId
+    ? `${esc(d.userName ?? `ID ${d.userId}`)}${d.registration ? ` <span class="hint">mat. ${esc(d.registration)}</span>` : ''}`
+    : '';
+  const where = e.kind === 'access'
+    ? [d.portalId ? `porta ${esc(d.portalId)}` : '', d.cardValue ? `cartão ${esc(d.cardValue)}` : '', d.qrcode ? 'QR' : '', d.pin ? 'PIN' : '', d.uhfTag ? `UHF ${esc(d.uhfTag)}` : ''].filter(Boolean).join(' · ')
+    : '';
+  return `<tr class="${fresh ? 'lv-new' : ''}">
+    <td class="mono" title="recebido ${esc(new Date(e.receivedAt).toLocaleString('pt-BR'))}">${esc(when)}</td>
+    <td>${esc(device)}</td>
+    <td class="lv-${esc(e.level)}">${esc(e.title)}</td>
+    <td>${user}</td>
+    <td class="mono">${where}</td>
+    <td><details><summary class="hint">JSON</summary><pre><code>${esc(JSON.stringify({ rota: e.event, ...d }, null, 2))}</code></pre></details></td>
+  </tr>`;
+}
+
+function renderLive() {
+  const rows = live.entries.filter(liveVisible).slice(-live.max).reverse();
+  $('#live-list').innerHTML = rows.length
+    ? rows.map((e) => liveRow(e, false)).join('')
+    : '<tr><td colspan="6" class="empty">Nenhum evento recebido ainda.</td></tr>';
+}
+
+function addLive(e) {
+  live.entries.push(e);
+  if (live.entries.length > 1000) live.entries.splice(0, live.entries.length - 1000);
+  if (live.paused || !liveVisible(e)) return;
+  const body = $('#live-list');
+  if (body.querySelector('.empty')) body.innerHTML = '';
+  body.insertAdjacentHTML('afterbegin', liveRow(e, true));
+  while (body.rows.length > live.max) body.deleteRow(-1);
+}
+
+function setLiveStatus(text, cls) {
+  const el = $('#live-status');
+  el.textContent = text;
+  el.className = `badge ${cls}`;
+}
+
+function connectLive() {
+  live.source?.close();
+  const src = new EventSource('/api/events/stream');
+  live.source = src;
+  src.onopen = () => setLiveStatus(live.paused ? 'pausado' : 'conectado', live.paused ? 'warn' : 'on');
+  src.onerror = () => setLiveStatus('reconectando…', 'err');
+  src.onmessage = (m) => {
+    try { addLive(JSON.parse(m.data)); } catch {}
+  };
+  src.addEventListener('clear', () => { live.entries = []; renderLive(); });
+}
+
+async function loadReceiver() {
+  const r = await api('GET', '/api/events/receiver');
+  const el = $('#live-receiver');
+  if (r.loopbackOnly || !r.addresses.length) {
+    el.innerHTML = `<span class="warn-text">Este servidor só aceita conexões da própria máquina (${esc(r.bound ?? '')}). Para receber eventos dos equipamentos, inicie com <span class="mono">HOST=0.0.0.0</span>.</span>`;
+    return;
+  }
+  const urls = r.addresses.map((ip) => `http://${ip}:${r.port}/${r.path}`);
+  el.innerHTML = `Para receber os eventos aqui, configure o servidor de eventos como ${urls.map((u) =>
+    `<span class="mono">${esc(u)}</span> <button type="button" class="ghost small" data-url="${esc(u)}">Usar no formulário</button>`).join(' ou ')}`;
+}
+
+$('#live-receiver').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-url]');
+  if (!btn) return;
+  const f = $('#monitor-form');
+  f.hostname.value = btn.dataset.url;
+  f.port.value = '';
+  f.path.value = '';
+  renderMonitorPreview();
+  f.scrollIntoView({ behavior: 'smooth' });
+});
+
+for (const id of ['#live-device', '#live-kind', '#live-alive']) $(id).addEventListener('change', renderLive);
+
+$('#live-pause').addEventListener('click', (e) => {
+  live.paused = !live.paused;
+  e.currentTarget.textContent = live.paused ? 'Continuar' : 'Pausar';
+  setLiveStatus(live.paused ? 'pausado' : 'conectado', live.paused ? 'warn' : 'on');
+  if (!live.paused) renderLive();
+});
+
+$('#live-clear').addEventListener('click', (e) => {
+  if (!confirm('Limpar os eventos recebidos (para todas as telas abertas)?')) return;
+  busy(e.currentTarget, () => api('DELETE', '/api/events'));
+});
+
+// ---------------------------------------------------------------------------
 // Consulta no equipamento
 // ---------------------------------------------------------------------------
 
@@ -1108,6 +1223,9 @@ $('#conv-hex').addEventListener('input', renderConverter);
     await loadDevices();
     await loadPeople();
     renderSchedules();
+    renderLive();
+    connectLive();
+    loadReceiver().catch(() => {});
     let tab = location.hash.slice(1);
     if (!tab) try { tab = localStorage.getItem('tab'); } catch {}
     if (tab) $(`.tabs button[data-tab="${tab}"]`)?.click();

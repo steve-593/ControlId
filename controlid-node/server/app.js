@@ -18,6 +18,7 @@ import { JsonStore } from './store.js';
 import { DeviceRegistry } from './devices.js';
 import { PeopleService, loadDeviceSnapshot, deviceUserToPublic } from './people.js';
 import { loadSystemInfo } from './system.js';
+import { EventHub, receiverInfo, ACCESS_EVENTS } from './events.js';
 import { loadMonitorConfig, applyMonitorConfig, MONITOR_EVENTS, DEFAULT_PATH } from './monitor.js';
 import { ScheduleService, loadDeviceSchedules, DAY_KEYS, DEFAULT_SCHEDULE_ID } from './schedules.js';
 import { Router, HttpError, readJsonBody, sendJson, errorToResponse, serveStatic, checkBasicAuth } from './http.js';
@@ -41,15 +42,27 @@ export async function createApp({ dataDir, logger, deviceTimeout = 15000, auth }
   const schedules = new ScheduleService(scheduleStore, devices);
   await schedules.ensureDefaults();
   const people = new PeopleService(peopleStore, devices, schedules);
-  const router = buildRouter(devices, people, schedules);
+  const events = new EventHub(devices, { logger });
+  let server;
+  const router = buildRouter(devices, people, schedules, events, () => server?.address());
 
-  const server = http.createServer(async (req, res) => {
+  server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     try {
+      // notificações do monitor: o equipamento não manda usuário e senha da interface
+      const notification = url.pathname.match(/^\/api\/notifications\/([\w-]+)$/);
+      if (notification && req.method === 'POST') {
+        const body = await readJsonBody(req, 32 * 1024 * 1024);
+        events.receive(notification[1], body, req.socket.remoteAddress);
+        return sendJson(res, 200, {});
+      }
+
       if (auth?.password && !checkBasicAuth(req, auth.user, auth.password)) {
         res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Control iD"' });
         return res.end('Autenticação necessária');
       }
+
+      if (req.method === 'GET' && url.pathname === '/api/events/stream') return events.stream(req, res);
 
       if (url.pathname.startsWith('/api/')) {
         const m = router.match(req.method, url.pathname);
@@ -69,10 +82,10 @@ export async function createApp({ dataDir, logger, deviceTimeout = 15000, auth }
     }
   });
 
-  return { server, devices, people, schedules };
+  return { server, devices, people, schedules, events };
 }
 
-function buildRouter(devices, people, schedules) {
+function buildRouter(devices, people, schedules, events, address) {
   const r = new Router();
   const list = (v) => (Array.isArray(v) ? v.map(String) : []);
   const requireList = (v, what) => {
@@ -91,6 +104,7 @@ function buildRouter(devices, people, schedules) {
     defaultScheduleId: DEFAULT_SCHEDULE_ID,
     monitorEvents: MONITOR_EVENTS,
     monitorDefaultPath: DEFAULT_PATH,
+    accessEvents: ACCESS_EVENTS,
   }));
 
   r.get('/api/cards/convert', ({ query }) => describeHex(query.get('hex')));
@@ -137,6 +151,9 @@ function buildRouter(devices, people, schedules) {
 
   // ---- Eventos (monitor) -----------------------------------------------------
   r.get('/api/devices/:id/monitor', ({ params }) => loadMonitorConfig(devices.client(params.id)));
+  r.get('/api/events', () => ({ events: events.list() }));
+  r.delete('/api/events', () => events.clear());
+  r.get('/api/events/receiver', () => receiverInfo(address()));
   r.post('/api/monitor', ({ body }) => applyMonitorConfig(devices, requireList(body.deviceIds, 'equipamento'), body));
 
   r.post('/api/devices/:id/import', ({ params }) => people.importFromDevice(params.id));

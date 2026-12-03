@@ -29,6 +29,7 @@ before(async () => {
 });
 
 after(async () => {
+  app.events.closeAll();
   await app.devices.logoutAll();
   await new Promise((r) => app.server.close(r));
   await dev.close();
@@ -352,6 +353,68 @@ test('eventos: consulta e configura o servidor do monitor', async () => {
   assert.deepEqual(off.body.values, { hostname: '' });
   assert.equal(off.body.results[0].url, null);
   assert.equal(dev.config.monitor.hostname, '');
+});
+
+test('eventos ao vivo: recebe notificações do monitor e transmite por SSE', async (t) => {
+  dev.db.users.push({ id: 4242, name: 'Pessoa Teste', registration: '4242' });
+  await call('DELETE', '/api/events');
+
+  // a tela conecta na transmissão antes de o evento chegar
+  const ac = new AbortController();
+  const stream = await fetch(`${base}/api/events/stream`, { signal: ac.signal });
+  assert.equal(stream.headers.get('content-type'), 'text/event-stream; charset=utf-8');
+  const reader = stream.body.getReader();
+  t.after(() => ac.abort());
+
+  const post = (event, body) => fetch(`${base}/api/notifications/${event}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const dao = await post('dao', {
+    object_changes: [{ object: 'access_logs', type: 'inserted', values: { id: '519', time: '1700000000', event: '7', device_id: '123456789', user_id: '4242', portal_id: '1', card_value: '528280977454', log_type_id: '-1' } }],
+    device_id: 123456789,
+  });
+  assert.equal(dao.status, 200);
+  await post('door', { door: { id: 1, open: true }, device_id: 123456789, time: 1700000001 });
+  await post('device_is_alive', { access_logs: 3, device_id: 123456789, time: 1700000002 });
+  await post('user_image', { user_id: 4242, user_image: 'A'.repeat(5000), device_id: 123456789, time: 1700000003 });
+  await app.events.idle();
+
+  const { events } = (await call('GET', '/api/events')).body;
+  assert.equal(events.length, 4);
+  const [access, door, alive, image] = events;
+  assert.equal(access.kind, 'access');
+  assert.equal(access.level, 'ok');
+  assert.equal(access.title, 'Acesso concedido');
+  assert.equal(access.deviceId, deviceId); // identificado pelo IP de origem
+  assert.equal(access.details.userName, 'Pessoa Teste'); // nome buscado no equipamento
+  assert.equal(access.details.registration, '4242');
+  assert.equal(access.details.cardValue, '528280977454');
+  assert.equal(access.time, new Date(1700000000 * 1000).toISOString());
+  assert.equal(door.title, 'Porta 1 aberta');
+  assert.equal(alive.kind, 'alive');
+  assert.match(image.details.user_image, /^<5000 caracteres>$/); // foto não fica na memória
+
+  // o primeiro evento chega pela transmissão
+  let text = '';
+  while (!text.includes('Acesso concedido')) text += new TextDecoder().decode((await reader.read()).value);
+  ac.abort();
+
+  // dao com outro objeto e evento desconhecido de access_logs
+  await post('dao', { object_changes: [{ object: 'cards', type: 'inserted', values: { id: '1', value: '10', user_id: '4242' } }, { object: 'access_logs', type: 'inserted', values: { event: '99' } }], device_id: 1 });
+  await app.events.idle();
+  const last = (await call('GET', '/api/events')).body.events.slice(-2);
+  assert.equal(last[0].title, 'cards: inserted');
+  assert.equal(last[1].title, 'Evento 99');
+
+  // JSON inválido não derruba
+  const bad = await fetch(`${base}/api/notifications/dao`, { method: 'POST', body: '{x' });
+  assert.equal(bad.status, 400);
+
+  const recv = (await call('GET', '/api/events/receiver')).body;
+  assert.equal(recv.path, 'api/notifications');
+  assert.equal(recv.loopbackOnly, true); // teste escuta em 127.0.0.1
+
+  assert.equal((await call('DELETE', '/api/events')).status, 200);
+  assert.equal((await call('GET', '/api/events')).body.events.length, 0);
+  dev.db.users = dev.db.users.filter((u) => u.id !== 4242);
 });
 
 test('rotas desconhecidas e equipamento inexistente', async () => {

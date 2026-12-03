@@ -19,7 +19,7 @@ const logger = {
   error: (...a) => console.error(...a),
 };
 
-const { server, devices } = await createApp({
+const { server, devices, events } = await createApp({
   dataDir,
   logger,
   deviceTimeout: Number(process.env.DEVICE_TIMEOUT ?? 15000),
@@ -31,6 +31,9 @@ server.listen(port, host, () => {
   if (!process.env.APP_PASSWORD && host !== '127.0.0.1' && host !== 'localhost') {
     console.warn('Atenção: interface exposta na rede sem senha. Defina APP_PASSWORD.');
   }
+  if (host === '127.0.0.1' || host === 'localhost') {
+    console.info('Para receber eventos dos equipamentos (aba Eventos), inicie com HOST=0.0.0.0.');
+  }
 });
 
 // encerra as sessões nos equipamentos ao parar o servidor
@@ -41,6 +44,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
     closing = true;
     console.info('Encerrando sessões nos equipamentos...');
     await devices.logoutAll();
+    events.closeAll(); // telas abertas na transmissão ao vivo seguram o close
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();
   });
