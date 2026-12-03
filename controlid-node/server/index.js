@@ -1,10 +1,9 @@
 /**
  * Inicia a interface web.
  *
- *   PORT=3000 HOST=127.0.0.1 DATA_DIR=./data APP_USER=admin APP_PASSWORD=segredo EVENTS_PORT=3001 npm start
+ *   PORT=3000 HOST=127.0.0.1 DATA_DIR=./data APP_USER=admin APP_PASSWORD=segredo npm start
  *
- * O receptor de logs (EVENTS_PORT) escuta em todas as interfaces, mas aceita só
- * POST /api/notifications/<evento>; a interface continua em HOST:PORT.
+ * A porta do receptor de logs é escolhida na aba Eventos e salva em settings.json.
  */
 
 import path from 'node:path';
@@ -13,7 +12,6 @@ import { createApp } from './app.js';
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? '127.0.0.1';
 const dataDir = path.resolve(process.env.DATA_DIR ?? 'data');
-const eventsPort = Number(process.env.EVENTS_PORT ?? 3001);
 const verbose = process.env.LOG_LEVEL === 'debug';
 
 const logger = {
@@ -24,7 +22,6 @@ const logger = {
 };
 
 const { server, receiver, devices, events } = await createApp({
-  eventsPort,
   dataDir,
   logger,
   deviceTimeout: Number(process.env.DEVICE_TIMEOUT ?? 15000),
@@ -38,9 +35,7 @@ server.listen(port, host, () => {
   }
 });
 
-receiver.listen(eventsPort, '0.0.0.0', () => {
-  console.info(`Recebendo logs dos equipamentos na porta ${eventsPort} (rota /api/notifications/<evento>)`);
-});
+await receiver.restore(); // volta a escutar na porta escolhida na aba Eventos
 
 // encerra as sessões nos equipamentos ao parar o servidor
 let closing = false;
@@ -51,7 +46,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
     console.info('Encerrando sessões nos equipamentos...');
     await devices.logoutAll();
     events.closeAll(); // telas abertas na transmissão ao vivo seguram o close
-    receiver.close();
+    await receiver.close();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();
   });

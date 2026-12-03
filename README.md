@@ -40,10 +40,9 @@ Os comandos funcionam na raiz do repositório ou dentro de `controlid-node/`. N�
 |------------------|-------------|-----------------------------------------------------------------------------|
 | `PORT`           | `3000`      | porta da interface                                                          |
 | `HOST`           | `127.0.0.1` | use `0.0.0.0` para acessar de outras máquinas da rede                       |
-| `DATA_DIR`       | `./data`    | pasta de `devices.json`, `people.json` e `schedules.json`                   |
+| `DATA_DIR`       | `./data`    | pasta de `devices.json`, `people.json`, `schedules.json` e `settings.json`  |
 | `APP_USER`       | `admin`     | usuário da autenticação básica da interface                                 |
 | `APP_PASSWORD`   | (vazio)     | senha da interface; **vazio = sem senha**. Defina sempre que usar `HOST=0.0.0.0` |
-| `EVENTS_PORT`    | `3001`      | porta do receptor de logs (aba Eventos); aceita só `POST /api/notifications/<evento>` |
 | `DEVICE_TIMEOUT` | `15000`     | tempo máximo (ms) de cada requisição ao equipamento                         |
 | `LOG_LEVEL`      | (vazio)     | `debug` mostra no terminal cada chamada feita ao equipamento                |
 
@@ -73,7 +72,7 @@ A interface tem sete abas:
 | **Horários** | Criação de horários de acesso (intervalos por dia da semana e feriados) e envio aos equipamentos. **24 horas** e **Sem acesso** já vêm cadastrados. **Consulta** dos horários gravados em um equipamento, comparando com o cadastro. |
 | **Consulta no equipamento** | Lista os usuários que estão no equipamento, com cartões, tags, QR e PIN; procura o dono de um cartão; importa usuários para o cadastro; exclui usuários do equipamento. |
 | **Conversor de cartão** | Mostra todas as leituras possíveis de um número hexadecimal (Hex, Hex invertido, Wiegand 26/34). |
-| **Eventos** | Define remotamente o servidor que recebe os eventos e os logs de acesso (monitor da Access API, seção `monitor` de `set_configuration.fcgi`): servidor, porta, caminho, tempo limite, sinal de vida, envio da foto do acesso e ID do evento. Aplica em vários equipamentos de uma vez, consulta o que está gravado em cada um e lista as rotas que o equipamento chama (`<caminho>/dao` com os logs de acesso, `door`, `catra_event`, `operation_mode`...). **Desativar envio** apaga o servidor. O painel **Logs ao vivo** exibe o que os equipamentos enviarem para o receptor desta aplicação (porta `EVENTS_PORT`, caminho `api/notifications`), como chegou: hora, IP de origem, rota e conteúdo JSON. Tem pausa e limpeza. |
+| **Eventos** | Define remotamente o servidor que recebe os eventos e os logs de acesso (monitor da Access API, seção `monitor` de `set_configuration.fcgi`): servidor, porta, caminho, tempo limite, sinal de vida, envio da foto do acesso e ID do evento. Aplica em vários equipamentos de uma vez, consulta o que está gravado em cada um e lista as rotas que o equipamento chama (`<caminho>/dao` com os logs de acesso, `door`, `catra_event`, `operation_mode`...). **Desativar envio** apaga o servidor. O painel **Logs ao vivo** exibe o que os equipamentos enviarem para o receptor desta aplicação, como chegou: hora, IP de origem, rota e conteúdo JSON. A porta em que o receptor escuta é escolhida ali mesmo (*Por qual porta deseja ouvir os eventos?*), o que permite redirecionamento de porta ou NAT. Tem pausa e limpeza. |
 | **Sistema** | Consulta as informações do equipamento: versão do firmware, número de série, device ID, rede (MAC, IP, máscara, gateway, DNS, porta, HTTPS), modo online, tempo ligado, relógio, licença, uso de armazenamento e RAM e quantidade de cadastros (usuários, cartões, horários...). Campos extras do modelo aparecem em *Outras informações*, e a resposta completa fica disponível em JSON. |
 
 ### Fluxo de uso
@@ -399,11 +398,14 @@ de 2^53. Com `APP_PASSWORD` definida, todas as rotas exigem autenticação bási
 | GET    | `/api/events` | `{events[]}`: últimos 500 logs recebidos (em memória), cada um `{id, receivedAt, source, event, body}` |
 | GET    | `/api/events/stream` | Server-Sent Events: manda os logs guardados e depois cada log novo |
 | DELETE | `/api/events` | limpa os logs recebidos |
+| GET    | `/api/events/listener` | `{port, listening, listeningPort, path, error}`: porta escolhida para o receptor e se ele está escutando |
+| PUT    | `/api/events/listener` | `{port}` passa a escutar nessa porta e salva a escolha em `settings.json`; `port` vazio para de escutar. `409` se a porta estiver em uso |
 
-O **receptor de logs** é um servidor à parte, na porta `EVENTS_PORT` (padrão `3001`), em todas as interfaces de rede.
+O **receptor de logs** é um servidor à parte, na porta escolhida na aba Eventos, em todas as interfaces de rede. Sem
+porta escolhida, nada fica escutando. A escolha fica em `settings.json` e vale de novo quando a aplicação reinicia.
 Ele aceita uma única rota, `POST /api/notifications/<evento>` (JSON de até 1 MB), e responde `404` a qualquer outra.
 O conteúdo não é processado nem executado: só é guardado em memória e exibido na tela. No equipamento, configure o
-servidor de eventos com o IP deste computador, a porta `3001` e o caminho `api/notifications`.
+servidor de eventos com o IP deste computador (ou o do redirecionamento/NAT), a porta e o caminho `api/notifications`.
 | GET    | `/api/devices/:id/schedules` | horários existentes no equipamento |
 | GET    | `/api/devices/:id/schedules/consult` | horários do equipamento com regras de acesso, nº de usuários e comparação com o cadastro (`local.status`: `igual`/`diferente`, `null` = só no equipamento); `missing[]` = do cadastro e ausentes no equipamento |
 | POST   | `/api/devices/:id/schedules/import` | `{zoneIds[]}` importa para o cadastro horários que estão só no equipamento (vazio = todos); devolve `imported[]` e `skipped[]` |
@@ -547,7 +549,7 @@ erro de duplicidade e falhas programadas (`state.failNext`) para testar as trata
   liga/desliga: **Desativar envio** grava o `hostname` vazio. A aplicação só configura o equipamento; o servidor que
   recebe os POSTs pode ser esta aplicação (painel **Logs ao vivo**) ou outro sistema.
 - **Logs ao vivo:** os logs ficam só na memória (os últimos 500) e somem quando o servidor reinicia. O receptor não tem
-  senha, porque o equipamento não envia usuário e senha: qualquer máquina que alcance a porta `3001` pode enviar um log,
+  senha, porque o equipamento não envia usuário e senha: qualquer máquina que alcance a porta escolhida pode enviar um log,
   que só aparece na tela. O Windows pode pedir para liberar a porta no firewall na primeira vez.
 - A tratativa automática de *foreign key* vale para a sincronização de usuários. Na sincronização só de horários, o
   erro aparece com a mensagem, sem nova tentativa.

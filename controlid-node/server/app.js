@@ -18,7 +18,7 @@ import { JsonStore } from './store.js';
 import { DeviceRegistry } from './devices.js';
 import { PeopleService, loadDeviceSnapshot, deviceUserToPublic } from './people.js';
 import { loadSystemInfo } from './system.js';
-import { EventHub, createReceiver, RECEIVER_PATH } from './events.js';
+import { EventHub, EventReceiver } from './events.js';
 import { loadMonitorConfig, applyMonitorConfig, MONITOR_EVENTS, DEFAULT_PATH } from './monitor.js';
 import { ScheduleService, loadDeviceSchedules, DAY_KEYS, DEFAULT_SCHEDULE_ID } from './schedules.js';
 import { Router, HttpError, readJsonBody, sendJson, errorToResponse, serveStatic, checkBasicAuth } from './http.js';
@@ -31,23 +31,25 @@ const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
  * @param {any} [opts.logger]
  * @param {number} [opts.deviceTimeout]
  * @param {{user: string, password: string}} [opts.auth]
- * @param {number} [opts.eventsPort]  porta do receptor de logs (só para exibir na tela)
+ * @param {string} [opts.eventsHost='0.0.0.0']  interface de rede do receptor de logs
  */
-export async function createApp({ dataDir, logger, deviceTimeout = 15000, auth, eventsPort = null } = {}) {
+export async function createApp({ dataDir, logger, deviceTimeout = 15000, auth, eventsHost } = {}) {
   const deviceStore = new JsonStore(path.join(dataDir, 'devices.json'), { devices: [] });
   const peopleStore = new JsonStore(path.join(dataDir, 'people.json'), { people: [] });
   const scheduleStore = new JsonStore(path.join(dataDir, 'schedules.json'), { schedules: [] });
-  await Promise.all([deviceStore.load(), peopleStore.load(), scheduleStore.load()]);
+  const settingsStore = new JsonStore(path.join(dataDir, 'settings.json'), { eventsPort: null });
+  await Promise.all([deviceStore.load(), peopleStore.load(), scheduleStore.load(), settingsStore.load()]);
 
   const devices = new DeviceRegistry(deviceStore, { logger, timeout: deviceTimeout });
   const schedules = new ScheduleService(scheduleStore, devices);
   await schedules.ensureDefaults();
   const people = new PeopleService(peopleStore, devices, schedules);
   const events = new EventHub();
-  const receiver = createReceiver(events);
-  const router = buildRouter(devices, people, schedules, events, eventsPort);
+  const receiver = new EventReceiver(events, settingsStore, { host: eventsHost, logger });
+  let server;
+  const router = buildRouter(devices, people, schedules, events, receiver, () => server?.address()?.port);
 
-  const server = http.createServer(async (req, res) => {
+  server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     try {
       if (auth?.password && !checkBasicAuth(req, auth.user, auth.password)) {
@@ -78,7 +80,7 @@ export async function createApp({ dataDir, logger, deviceTimeout = 15000, auth, 
   return { server, receiver, devices, people, schedules, events };
 }
 
-function buildRouter(devices, people, schedules, events, eventsPort) {
+function buildRouter(devices, people, schedules, events, receiver, interfacePort) {
   const r = new Router();
   const list = (v) => (Array.isArray(v) ? v.map(String) : []);
   const requireList = (v, what) => {
@@ -97,8 +99,6 @@ function buildRouter(devices, people, schedules, events, eventsPort) {
     defaultScheduleId: DEFAULT_SCHEDULE_ID,
     monitorEvents: MONITOR_EVENTS,
     monitorDefaultPath: DEFAULT_PATH,
-    eventsPort,
-    eventsPath: RECEIVER_PATH,
   }));
 
   r.get('/api/cards/convert', ({ query }) => describeHex(query.get('hex')));
@@ -147,6 +147,18 @@ function buildRouter(devices, people, schedules, events, eventsPort) {
   r.get('/api/devices/:id/monitor', ({ params }) => loadMonitorConfig(devices.client(params.id)));
   r.get('/api/events', () => ({ events: events.list() }));
   r.delete('/api/events', () => events.clear());
+  r.get('/api/events/listener', () => receiver.status());
+  r.put('/api/events/listener', async ({ body }) => {
+    const raw = String(body.port ?? '').trim();
+    if (!raw) return receiver.setPort(null);
+    if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 65535) throw new HttpError(400, 'Porta inválida: use um número entre 1 e 65535');
+    if (Number(raw) === interfacePort()) throw new HttpError(400, `A porta ${raw} é a da própria interface. Escolha outra.`);
+    try {
+      return await receiver.setPort(Number(raw));
+    } catch (err) {
+      throw new HttpError(err.status ?? 500, err.message);
+    }
+  });
   r.post('/api/monitor', ({ body }) => applyMonitorConfig(devices, requireList(body.deviceIds, 'equipamento'), body));
 
   r.post('/api/devices/:id/import', ({ params }) => people.importFromDevice(params.id));

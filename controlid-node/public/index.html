@@ -290,7 +290,15 @@
             <button type="button" id="live-clear" class="ghost danger">Limpar</button>
           </div>
         </div>
-        <p class="hint">Configure o encaminhamento no equipamento para este computador<span id="live-route"></span>.</p>
+        <p class="hint">Configure o encaminhamento no equipamento para este computador.</p>
+        <form id="listener-form" class="row tight listener-form">
+          <label>Por qual porta deseja ouvir os eventos?
+            <input name="port" inputmode="numeric" pattern="\d*" placeholder="ex.: 3001" autocomplete="off">
+          </label>
+          <button type="submit" class="primary">Ouvir</button>
+          <button type="button" id="listener-stop" class="ghost danger" hidden>Parar</button>
+        </form>
+        <p id="listener-status" class="hint"></p>
         <table class="table live-table">
           <thead><tr><th>Recebido em</th><th>Origem</th><th>Rota</th><th>Conteúdo</th></tr></thead>
           <tbody id="live-list"></tbody>

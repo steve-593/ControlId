@@ -1054,6 +1054,41 @@ function connectLive() {
   src.addEventListener('clear', () => { live.entries = []; renderLive(); });
 }
 
+function renderListener(st) {
+  const el = $('#listener-status');
+  const f = $('#listener-form');
+  if (document.activeElement !== f.port) f.port.value = st.port ?? '';
+  $('#listener-stop').hidden = !st.listening;
+  el.classList.toggle('err', Boolean(st.error));
+  el.innerHTML = st.error
+    ? esc(st.error)
+    : st.listening
+      ? `Ouvindo na porta <span class="mono">${esc(st.listeningPort)}</span>. No equipamento, use o IP deste computador (ou o do redirecionamento/NAT), a porta configurada e o caminho <span class="mono">${esc(st.path)}</span>.`
+      : 'Não está ouvindo. Informe uma porta e clique em Ouvir.';
+}
+
+async function loadListener() {
+  renderListener(await api('GET', '/api/events/listener'));
+}
+
+$('#listener-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = e.target;
+  busy(f.querySelector('[type=submit]'), async () => {
+    const st = await api('PUT', '/api/events/listener', { port: f.port.value });
+    f.port.blur();
+    renderListener(st);
+    toast(st.listening ? `Ouvindo os eventos na porta ${st.listeningPort}` : 'Recepção de eventos parada');
+  });
+});
+
+$('#listener-stop').addEventListener('click', (e) => {
+  busy(e.currentTarget, async () => {
+    renderListener(await api('PUT', '/api/events/listener', { port: '' }));
+    toast('Recepção de eventos parada');
+  });
+});
+
 $('#live-pause').addEventListener('click', (e) => {
   live.paused = !live.paused;
   e.currentTarget.textContent = live.paused ? 'Continuar' : 'Pausar';
@@ -1169,9 +1204,9 @@ $('#conv-hex').addEventListener('input', renderConverter);
     await loadDevices();
     await loadPeople();
     renderSchedules();
-    if (state.config.eventsPort) $('#live-route').textContent = ` (porta ${state.config.eventsPort}, caminho ${state.config.eventsPath})`;
     renderLive();
     connectLive();
+    loadListener().catch((err) => renderListener({ error: err.message }));
     let tab = location.hash.slice(1);
     if (!tab) try { tab = localStorage.getItem('tab'); } catch {}
     if (tab) $(`.tabs button[data-tab="${tab}"]`)?.click();

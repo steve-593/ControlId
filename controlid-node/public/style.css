@@ -198,3 +198,6 @@ button.small { padding: 3px 9px; font-size: 12px; }
 .live-table tr.lv-new { animation: lv-flash 1.5s ease-out; }
 @keyframes lv-flash { from { background: color-mix(in srgb, var(--ok) 18%, transparent); } to { background: transparent; } }
 .live-table pre { margin: 0; max-height: 240px; overflow: auto; font-size: 11px; white-space: pre-wrap; word-break: break-all; }
+.listener-form { align-items: flex-end; }
+.listener-form label { flex: 0 0 260px; }
+#listener-status.err { color: var(--danger); }

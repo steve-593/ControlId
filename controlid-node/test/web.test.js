@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
@@ -23,13 +23,14 @@ async function call(method, url, body) {
 before(async () => {
   dev = await startMockDevice();
   dataDir = await mkdtemp(path.join(tmpdir(), 'cid-web-'));
-  app = await createApp({ dataDir });
+  app = await createApp({ dataDir, eventsHost: '127.0.0.1' });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${app.server.address().port}`;
 });
 
 after(async () => {
   app.events.closeAll();
+  await app.receiver.close();
   await app.devices.logoutAll();
   await new Promise((r) => app.server.close(r));
   await dev.close();
@@ -356,9 +357,26 @@ test('eventos: consulta e configura o servidor do monitor', async () => {
 });
 
 test('logs ao vivo: o receptor só aceita a rota de logs e exibe o que chegou', async (t) => {
-  await new Promise((r) => app.receiver.listen(0, '127.0.0.1', r));
-  t.after(() => new Promise((r) => app.receiver.close(r)));
-  const recv = `http://127.0.0.1:${app.receiver.address().port}`;
+  // nada escuta até alguém escolher a porta na tela
+  let st = (await call('GET', '/api/events/listener')).body;
+  assert.deepEqual([st.port, st.listening], [null, false]);
+
+  // validações da porta
+  assert.equal((await call('PUT', '/api/events/listener', { port: 'abc' })).status, 400);
+  assert.equal((await call('PUT', '/api/events/listener', { port: '70000' })).status, 400);
+  const own = await call('PUT', '/api/events/listener', { port: String(new URL(base).port) });
+  assert.equal(own.status, 400);
+  assert.match(own.body.error, /própria interface/);
+  const busyPort = await call('PUT', '/api/events/listener', { port: dev.host.split(':')[1] }); // porta já usada
+  assert.equal(busyPort.status, 409);
+  assert.match(busyPort.body.error, /já está em uso/);
+
+  const freePort = await new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+  st = (await call('PUT', '/api/events/listener', { port: String(freePort) })).body;
+  assert.deepEqual([st.port, st.listening, st.listeningPort, st.path], [freePort, true, freePort, 'api/notifications']);
+  const saved = JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8'));
+  assert.equal(saved.eventsPort, freePort); // fica salva para a próxima vez
+  const recv = `http://127.0.0.1:${freePort}`;
   await call('DELETE', '/api/events');
 
   // a tela conecta na transmissão antes do log chegar
@@ -398,6 +416,11 @@ test('logs ao vivo: o receptor só aceita a rota de logs e exibe o que chegou', 
 
   assert.equal((await call('DELETE', '/api/events')).status, 200);
   assert.equal((await call('GET', '/api/events')).body.events.length, 0);
+
+  // parar: a porta fecha e a escolha é apagada
+  st = (await call('PUT', '/api/events/listener', { port: '' })).body;
+  assert.deepEqual([st.port, st.listening], [null, false]);
+  await assert.rejects(fetch(`${recv}/api/notifications/dao`, { method: 'POST', body: '{}' }));
 });
 
 test('rotas desconhecidas e equipamento inexistente', async () => {
