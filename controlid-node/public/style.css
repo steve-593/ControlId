@@ -194,13 +194,7 @@ button.small { padding: 3px 9px; font-size: 12px; }
 .span-days label.hol { color: var(--muted); }
 .span-summary { white-space: nowrap; }
 
-/* Eventos ao vivo */
+/* Logs ao vivo */
 .live-table tr.lv-new { animation: lv-flash 1.5s ease-out; }
 @keyframes lv-flash { from { background: color-mix(in srgb, var(--ok) 18%, transparent); } to { background: transparent; } }
-.live-table td.lv-ok { color: var(--ok); }
-.live-table td.lv-error { color: var(--danger); }
-.live-table td.lv-warn { color: var(--warn); }
-.live-table td.lv-muted { color: var(--muted); }
-.live-table details pre { margin: 6px 0 0; max-width: 520px; max-height: 240px; overflow: auto; font-size: 11px; }
-#live-receiver { margin-bottom: 8px; }
-#live-receiver .warn-text { color: var(--warn); }
+.live-table pre { margin: 0; max-height: 240px; overflow: auto; font-size: 11px; white-space: pre-wrap; word-break: break-all; }

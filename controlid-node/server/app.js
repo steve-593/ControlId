@@ -18,7 +18,7 @@ import { JsonStore } from './store.js';
 import { DeviceRegistry } from './devices.js';
 import { PeopleService, loadDeviceSnapshot, deviceUserToPublic } from './people.js';
 import { loadSystemInfo } from './system.js';
-import { EventHub, receiverInfo, ACCESS_EVENTS } from './events.js';
+import { EventHub, createReceiver, RECEIVER_PATH } from './events.js';
 import { loadMonitorConfig, applyMonitorConfig, MONITOR_EVENTS, DEFAULT_PATH } from './monitor.js';
 import { ScheduleService, loadDeviceSchedules, DAY_KEYS, DEFAULT_SCHEDULE_ID } from './schedules.js';
 import { Router, HttpError, readJsonBody, sendJson, errorToResponse, serveStatic, checkBasicAuth } from './http.js';
@@ -31,8 +31,9 @@ const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
  * @param {any} [opts.logger]
  * @param {number} [opts.deviceTimeout]
  * @param {{user: string, password: string}} [opts.auth]
+ * @param {number} [opts.eventsPort]  porta do receptor de logs (só para exibir na tela)
  */
-export async function createApp({ dataDir, logger, deviceTimeout = 15000, auth } = {}) {
+export async function createApp({ dataDir, logger, deviceTimeout = 15000, auth, eventsPort = null } = {}) {
   const deviceStore = new JsonStore(path.join(dataDir, 'devices.json'), { devices: [] });
   const peopleStore = new JsonStore(path.join(dataDir, 'people.json'), { people: [] });
   const scheduleStore = new JsonStore(path.join(dataDir, 'schedules.json'), { schedules: [] });
@@ -42,21 +43,13 @@ export async function createApp({ dataDir, logger, deviceTimeout = 15000, auth }
   const schedules = new ScheduleService(scheduleStore, devices);
   await schedules.ensureDefaults();
   const people = new PeopleService(peopleStore, devices, schedules);
-  const events = new EventHub(devices, { logger });
-  let server;
-  const router = buildRouter(devices, people, schedules, events, () => server?.address());
+  const events = new EventHub();
+  const receiver = createReceiver(events);
+  const router = buildRouter(devices, people, schedules, events, eventsPort);
 
-  server = http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     try {
-      // notificações do monitor: o equipamento não manda usuário e senha da interface
-      const notification = url.pathname.match(/^\/api\/notifications\/([\w-]+)$/);
-      if (notification && req.method === 'POST') {
-        const body = await readJsonBody(req, 32 * 1024 * 1024);
-        events.receive(notification[1], body, req.socket.remoteAddress);
-        return sendJson(res, 200, {});
-      }
-
       if (auth?.password && !checkBasicAuth(req, auth.user, auth.password)) {
         res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Control iD"' });
         return res.end('Autenticação necessária');
@@ -82,10 +75,10 @@ export async function createApp({ dataDir, logger, deviceTimeout = 15000, auth }
     }
   });
 
-  return { server, devices, people, schedules, events };
+  return { server, receiver, devices, people, schedules, events };
 }
 
-function buildRouter(devices, people, schedules, events, address) {
+function buildRouter(devices, people, schedules, events, eventsPort) {
   const r = new Router();
   const list = (v) => (Array.isArray(v) ? v.map(String) : []);
   const requireList = (v, what) => {
@@ -104,7 +97,8 @@ function buildRouter(devices, people, schedules, events, address) {
     defaultScheduleId: DEFAULT_SCHEDULE_ID,
     monitorEvents: MONITOR_EVENTS,
     monitorDefaultPath: DEFAULT_PATH,
-    accessEvents: ACCESS_EVENTS,
+    eventsPort,
+    eventsPath: RECEIVER_PATH,
   }));
 
   r.get('/api/cards/convert', ({ query }) => describeHex(query.get('hex')));
@@ -153,7 +147,6 @@ function buildRouter(devices, people, schedules, events, address) {
   r.get('/api/devices/:id/monitor', ({ params }) => loadMonitorConfig(devices.client(params.id)));
   r.get('/api/events', () => ({ events: events.list() }));
   r.delete('/api/events', () => events.clear());
-  r.get('/api/events/receiver', () => receiverInfo(address()));
   r.post('/api/monitor', ({ body }) => applyMonitorConfig(devices, requireList(body.deviceIds, 'equipamento'), body));
 
   r.post('/api/devices/:id/import', ({ params }) => people.importFromDevice(params.id));

@@ -284,23 +284,15 @@
 
       <div class="card section-gap">
         <div class="card-head">
-          <h2>Ao vivo <span id="live-status" class="badge off">desconectado</span></h2>
+          <h2>Logs ao vivo <span id="live-status" class="badge off">desconectado</span></h2>
           <div class="row tight">
-            <select id="live-device" aria-label="Equipamento"><option value="">Todos os equipamentos</option></select>
-            <select id="live-kind" aria-label="Tipo">
-              <option value="">Todos os eventos</option>
-              <option value="access">Logs de acesso</option>
-              <option value="hardware">Portas, SecBox e catraca</option>
-              <option value="other">Outros</option>
-            </select>
-            <label class="check"><input type="checkbox" id="live-alive"> sinal de vida</label>
             <button type="button" id="live-pause" class="ghost">Pausar</button>
             <button type="button" id="live-clear" class="ghost danger">Limpar</button>
           </div>
         </div>
-        <div id="live-receiver" class="hint"></div>
+        <p class="hint">Configure o encaminhamento no equipamento para este computador<span id="live-route"></span>.</p>
         <table class="table live-table">
-          <thead><tr><th>Hora</th><th>Equipamento</th><th>Evento</th><th>Usuário</th><th>Porta / cartão</th><th></th></tr></thead>
+          <thead><tr><th>Recebido em</th><th>Origem</th><th>Rota</th><th>Conteúdo</th></tr></thead>
           <tbody id="live-list"></tbody>
         </table>
       </div>
