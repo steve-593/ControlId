@@ -301,6 +301,59 @@ test('consulta as informações do sistema do equipamento', async () => {
   assert.equal((await call('GET', '/api/devices/xyz/system')).status, 404);
 });
 
+test('eventos: consulta e configura o servidor do monitor', async () => {
+  const cfg = (await call('GET', '/api/config')).body;
+  assert.ok(cfg.monitorEvents.some((e) => e.name === 'dao'));
+
+  const before = await call('GET', `/api/devices/${deviceId}/monitor`);
+  assert.equal(before.status, 200);
+  assert.equal(before.body.monitor.hostname, '');
+  assert.equal(before.body.url, null);
+
+  // URL inteira no campo do servidor: porta e caminho saem dela
+  const r = await call('POST', '/api/monitor', { deviceIds: [deviceId], hostname: 'http://servidor.exemplo:8000/api/notifications/', requestTimeout: '5000', enablePhotoUpload: '1' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.values, { hostname: 'servidor.exemplo', port: '8000', path: 'api/notifications', request_timeout: '5000', enable_photo_upload: '1' });
+  assert.equal(r.body.results[0].ok, true);
+  assert.equal(r.body.results[0].url, 'http://servidor.exemplo:8000/api/notifications');
+  assert.deepEqual(r.body.results[0].mismatch, []);
+  assert.equal(dev.config.monitor.port, '8000'); // gravado como string
+  assert.equal(dev.config.monitor.alive_interval, '30000'); // campo em branco não é enviado
+
+  // campos separados; porta padrão 80 e caminho padrão
+  const r2 = await call('POST', '/api/monitor', { deviceIds: [deviceId], hostname: '192.0.2.20' });
+  assert.deepEqual(r2.body.values, { hostname: '192.0.2.20', port: '80', path: 'api/notifications' });
+
+  // https gera aviso
+  const r3 = await call('POST', '/api/monitor', { deviceIds: [deviceId], hostname: 'https://servidor.exemplo/eventos' });
+  assert.deepEqual(r3.body.values, { hostname: 'servidor.exemplo', port: '443', path: 'eventos' });
+  assert.equal(r3.body.warnings.length, 1);
+
+  // validações
+  assert.equal((await call('POST', '/api/monitor', { deviceIds: [deviceId], hostname: '' })).status, 400);
+  assert.equal((await call('POST', '/api/monitor', { deviceIds: [deviceId], hostname: 'srv', port: '70000' })).status, 400);
+  assert.equal((await call('POST', '/api/monitor', { deviceIds: [deviceId], hostname: 'srv', requestTimeout: 'abc' })).status, 400);
+  assert.equal((await call('POST', '/api/monitor', { deviceIds: [], hostname: 'srv' })).status, 400);
+  assert.equal((await call('POST', '/api/monitor', { deviceIds: ['xyz'], hostname: 'srv' })).status, 404);
+
+  // firmware que não conhece um parâmetro opcional: leitura cai para os básicos, gravação mostra o erro
+  dev.state.unknownConfig.add('alive_interval');
+  const old = await call('GET', `/api/devices/${deviceId}/monitor`);
+  assert.equal(old.status, 200);
+  assert.equal(old.body.monitor.hostname, 'servidor.exemplo');
+  assert.ok(!('alive_interval' in old.body.monitor));
+  const fail = await call('POST', '/api/monitor', { deviceIds: [deviceId], hostname: 'srv', aliveInterval: '10000' });
+  assert.equal(fail.body.results[0].ok, false);
+  assert.match(fail.body.results[0].detail ?? fail.body.results[0].error, /alive_interval/);
+  dev.state.unknownConfig.clear();
+
+  // desativar apaga o hostname
+  const off = await call('POST', '/api/monitor', { deviceIds: [deviceId], disable: true });
+  assert.deepEqual(off.body.values, { hostname: '' });
+  assert.equal(off.body.results[0].url, null);
+  assert.equal(dev.config.monitor.hostname, '');
+});
+
 test('rotas desconhecidas e equipamento inexistente', async () => {
   assert.equal((await call('GET', '/api/nada')).status, 404);
   assert.equal((await call('POST', '/api/devices/xyz/login')).status, 404);

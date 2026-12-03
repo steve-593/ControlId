@@ -11,6 +11,8 @@
  *   POST /destroy_objects.fcgi      {object, where} -> {changes}
  *   POST /execute_actions.fcgi      {actions[]}
  *   POST /system_information.fcgi   -> {version, serial, device_id, network, memory, uptime, time, ...}
+ *   POST /get_configuration.fcgi    {<seção>: [parâmetros]} -> {<seção>: {parâmetro: valor}}
+ *   POST /set_configuration.fcgi    {<seção>: {parâmetro: valor}}
  *   POST /user_set_image.fcgi       ?user_id&timestamp&match  (octet-stream)
  *   GET  /user_get_image.fcgi       ?user_id&get_timestamp
  *   POST /user_destroy_image.fcgi   {user_id | user_ids | dangling | all}
@@ -311,6 +313,30 @@ export class ControlIdClient {
    */
   async getSystemInformation() {
     return (await this.request('system_information.fcgi', { body: {} })) ?? {};
+  }
+
+  /**
+   * Lê parâmetros de configuração.
+   * @param {Record<string, string[]>} fields  ex.: {monitor: ['hostname', 'port']}
+   * @returns {Promise<Record<string, Record<string, string>>>} ex.: {monitor: {hostname: '...', port: '...'}}
+   */
+  async getConfiguration(fields) {
+    return (await this.request('get_configuration.fcgi', { body: fields })) ?? {};
+  }
+
+  /**
+   * Altera parâmetros de configuração. Os valores vão como string, como nos
+   * exemplos da documentação.
+   * @param {Record<string, Record<string, string|number>>} values  ex.: {monitor: {hostname: '...'}}
+   */
+  async setConfiguration(values) {
+    const body = Object.fromEntries(
+      Object.entries(values).map(([section, params]) => [
+        section,
+        Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])),
+      ]),
+    );
+    return this.request('set_configuration.fcgi', { body });
   }
 
   /**

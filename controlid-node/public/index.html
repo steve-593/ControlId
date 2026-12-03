@@ -15,6 +15,7 @@
       <button role="tab" data-tab="schedules">Horários</button>
       <button role="tab" data-tab="device-users">Consulta no equipamento</button>
       <button role="tab" data-tab="converter">Conversor de cartão</button>
+      <button role="tab" data-tab="events">Eventos</button>
       <button role="tab" data-tab="system">Sistema</button>
     </nav>
   </header>
@@ -219,7 +220,69 @@
       </div>
     </section>
 
-    <!-- ================= Conversor ================= -->
+    <!-- ================= Eventos (monitor) ================= -->
+    <section id="tab-events" class="tab">
+      <div class="grid-2">
+        <form id="monitor-form" class="card" novalidate>
+          <h2>Servidor de eventos</h2>
+          <p class="hint">O equipamento envia os eventos e os logs de acesso por POST para
+            <span class="mono">http://servidor:porta/caminho/&lt;evento&gt;</span> (monitor da Access API).</p>
+          <div>
+            <strong>Equipamentos de destino</strong>
+            <div id="mon-devices" class="chips"></div>
+          </div>
+          <label>Servidor (IP, nome ou URL)
+            <input name="hostname" autocomplete="off" placeholder="192.0.2.20 ou http://servidor.exemplo:8000/api/notifications">
+          </label>
+          <div class="row">
+            <label class="w-small">Porta <input name="port" inputmode="numeric" placeholder="80"></label>
+            <label>Caminho <input name="path" autocomplete="off" placeholder="api/notifications"></label>
+          </div>
+          <fieldset>
+            <legend>Opções (em branco = manter o valor do equipamento)</legend>
+            <div class="row">
+              <label>Tempo limite da requisição (ms) <input name="requestTimeout" inputmode="numeric" placeholder="ex.: 5000"></label>
+              <label>Sinal de vida a cada (ms) <input name="aliveInterval" inputmode="numeric" placeholder="ex.: 30000"></label>
+            </div>
+            <div class="row">
+              <label>Enviar foto do acesso
+                <select name="enablePhotoUpload"><option value="">Manter</option><option value="1">Sim</option><option value="0">Não</option></select>
+              </label>
+              <label>Informar ID do evento de acesso
+                <select name="informAccessEventId"><option value="">Manter</option><option value="1">Sim</option><option value="0">Não</option></select>
+              </label>
+            </div>
+            <p class="hint">Foto do acesso e sinal de vida não existem em todos os modelos. Se o equipamento recusar, deixe em branco.</p>
+          </fieldset>
+          <p class="hint">Logs de acesso chegam em: <span id="mon-preview" class="mono">—</span></p>
+          <div class="actions">
+            <button type="submit" class="primary">Aplicar nos selecionados</button>
+            <button type="button" id="mon-disable" class="ghost danger">Desativar envio</button>
+          </div>
+          <div id="mon-result"></div>
+        </form>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Configuração no equipamento</h2>
+            <div class="row tight">
+              <select id="mon-device" aria-label="Equipamento"></select>
+              <button type="button" id="mon-load" class="primary">Consultar</button>
+              <button type="button" id="mon-use" class="ghost" hidden>Usar no formulário</button>
+            </div>
+          </div>
+          <p id="mon-info" class="hint">Escolha um equipamento e clique em Consultar para ver para onde ele envia os eventos.</p>
+          <div id="mon-current"></div>
+
+          <h3 class="section-gap">Eventos enviados</h3>
+          <table class="table">
+            <thead><tr><th>Rota</th><th>Quando</th></tr></thead>
+            <tbody id="mon-events"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <!-- ================= Sistema ================= -->
     <section id="tab-system" class="tab">
       <div class="card">
@@ -235,6 +298,7 @@
       </div>
     </section>
 
+    <!-- ================= Conversor ================= -->
     <section id="tab-converter" class="tab">
       <div class="card narrow">
         <h2>Conversor de cartão hexadecimal</h2>

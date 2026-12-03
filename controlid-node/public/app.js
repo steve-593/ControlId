@@ -238,14 +238,14 @@ $('#device-form').addEventListener('submit', (e) => {
 
 /** Seleção de equipamentos na sincronização e na consulta. */
 function renderDeviceChoices() {
-  for (const box of ['#sync-devices', '#schedule-devices']) {
+  for (const box of ['#sync-devices', '#schedule-devices', '#mon-devices']) {
     const checked = new Set($$(`${box} input:checked`).map((i) => i.value));
     $(box).innerHTML = state.devices.length
       ? state.devices.map((d) => `<label><input type="checkbox" value="${d.id}" ${checked.has(d.id) ? 'checked' : ''}> ${esc(d.name)}</label>`).join('')
       : '<span class="hint">Cadastre um equipamento primeiro.</span>';
   }
 
-  for (const sel of [$('#du-device'), $('#sd-device'), $('#sys-device')]) {
+  for (const sel of [$('#du-device'), $('#sd-device'), $('#sys-device'), $('#mon-device')]) {
     const current = sel.value;
     sel.innerHTML = state.devices.map((d) => `<option value="${d.id}">${esc(d.name)} (${esc(d.host)})</option>`).join('');
     if (state.devices.some((d) => d.id === current)) sel.value = current;
@@ -889,6 +889,123 @@ async function loadSystemInfo() {
 $('#sys-load').addEventListener('click', (e) => busy(e.currentTarget, loadSystemInfo));
 
 // ---------------------------------------------------------------------------
+// Eventos (monitor)
+// ---------------------------------------------------------------------------
+
+const MONITOR_LABELS = {
+  hostname: 'Servidor',
+  port: 'Porta',
+  path: 'Caminho',
+  request_timeout: 'Tempo limite (ms)',
+  alive_interval: 'Sinal de vida (ms)',
+  enable_photo_upload: 'Foto do acesso',
+  inform_access_event_id: 'ID do evento de acesso',
+};
+const FLAG_FIELDS = new Set(['enable_photo_upload', 'inform_access_event_id']);
+let monitorCurrent = null;
+
+/** Prévia do endereço, só para a tela: quem valida é o servidor. */
+function monitorPreview() {
+  const f = $('#monitor-form');
+  let host = f.hostname.value.trim();
+  let port = f.port.value.trim();
+  let path = f.path.value.trim();
+  const m = host.match(/^(?:https?:\/\/)?([^:/]+)(?::(\d+))?(\/[^?#]*)?/i);
+  if (!m || !m[1]) return null;
+  host = m[1];
+  port ||= m[2] || (/^https:/i.test(f.hostname.value.trim()) ? '443' : '80');
+  if (!path && m[3] && m[3] !== '/') path = m[3];
+  path = path.replace(/^\/+|\/+$/g, '') || state.config.monitorDefaultPath;
+  return `http://${host}:${port}/${path}`;
+}
+
+function renderMonitorPreview() {
+  const url = monitorPreview();
+  $('#mon-preview').textContent = url ? `${url}/dao` : '—';
+  renderMonitorEvents(url ?? monitorCurrent?.url ?? null);
+}
+
+function renderMonitorEvents(base) {
+  $('#mon-events').innerHTML = state.config.monitorEvents.map((e) =>
+    `<tr><td class="mono">${esc(base ? `${base}/${e.name}` : `…/${e.name}`)}</td><td>${esc(e.description)}</td></tr>`).join('');
+}
+
+async function loadMonitor() {
+  const deviceId = $('#mon-device').value;
+  if (!deviceId) throw new Error('Cadastre um equipamento primeiro');
+  const { monitor, url } = await api('GET', `/api/devices/${encodeURIComponent(deviceId)}/monitor`);
+  monitorCurrent = { monitor, url };
+  const rows = Object.entries(monitor).map(([k, v]) => {
+    const shown = FLAG_FIELDS.has(k) ? (v === '1' ? 'Sim' : v === '0' ? 'Não' : v) : v;
+    return `<dt>${esc(MONITOR_LABELS[k] ?? k)}</dt><dd class="mono">${esc(shown) || '<span class="hint">vazio</span>'}</dd>`;
+  }).join('');
+  $('#mon-current').innerHTML = `<div class="info-block"><dl>${rows}</dl></div>`;
+  $('#mon-info').innerHTML = url
+    ? `${esc(deviceName(deviceId))} envia os eventos para <span class="mono">${esc(url)}</span>`
+    : `${esc(deviceName(deviceId))} não tem servidor de eventos configurado.`;
+  $('#mon-use').hidden = false;
+  if (!monitorPreview()) renderMonitorEvents(url);
+  await loadDevices(); // o acesso pode ter aberto sessão
+}
+
+$('#mon-load').addEventListener('click', (e) => busy(e.currentTarget, loadMonitor));
+
+$('#mon-use').addEventListener('click', () => {
+  if (!monitorCurrent) return;
+  const f = $('#monitor-form');
+  const m = monitorCurrent.monitor;
+  f.hostname.value = m.hostname ?? '';
+  f.port.value = m.port ?? '';
+  f.path.value = m.path ?? '';
+  f.requestTimeout.value = m.request_timeout ?? '';
+  f.aliveInterval.value = m.alive_interval ?? '';
+  f.enablePhotoUpload.value = ['0', '1'].includes(m.enable_photo_upload) ? m.enable_photo_upload : '';
+  f.informAccessEventId.value = ['0', '1'].includes(m.inform_access_event_id) ? m.inform_access_event_id : '';
+  renderMonitorPreview();
+});
+
+$('#monitor-form').addEventListener('input', renderMonitorPreview);
+
+async function applyMonitor(extra) {
+  const deviceIds = $$('#mon-devices input:checked').map((i) => i.value);
+  if (!deviceIds.length) throw new Error('Selecione ao menos um equipamento');
+  const f = $('#monitor-form');
+  const body = extra.disable ? { deviceIds, disable: true } : {
+    deviceIds,
+    hostname: f.hostname.value,
+    port: f.port.value,
+    path: f.path.value,
+    requestTimeout: f.requestTimeout.value,
+    aliveInterval: f.aliveInterval.value,
+    enablePhotoUpload: f.enablePhotoUpload.value,
+    informAccessEventId: f.informAccessEventId.value,
+  };
+  const { results, warnings } = await api('POST', '/api/monitor', body);
+  const lines = warnings.map((w) => `<div class="result warn">${esc(w)}</div>`);
+  for (const r of results) {
+    const head = `<strong>${esc(deviceName(r.deviceId))}</strong>`;
+    if (!r.ok) { lines.push(`<div class="result fail">${head}: ${errorHtml(r.error, r.detail)}</div>`); continue; }
+    const where = r.url ? `envia para <span class="mono">${esc(r.url)}</span>` : 'envio desativado';
+    const diff = r.mismatch?.length ? ` · o equipamento mostra outro valor em: ${esc(r.mismatch.map((k) => MONITOR_LABELS[k] ?? k).join(', '))}` : '';
+    lines.push(`<div class="result ${diff ? 'warn' : ''}">${head}: ${where}${diff}</div>`);
+  }
+  $('#mon-result').innerHTML = lines.join('');
+  const failed = results.filter((r) => !r.ok).length;
+  toast(failed ? `${failed} equipamento(s) com erro` : extra.disable ? 'Envio de eventos desativado' : 'Servidor de eventos configurado', failed ? 'error' : 'ok');
+  if (deviceIds.includes($('#mon-device').value) && monitorCurrent) await loadMonitor().catch(() => {});
+}
+
+$('#monitor-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  busy(e.target.querySelector('[type=submit]'), () => applyMonitor({}));
+});
+
+$('#mon-disable').addEventListener('click', (e) => {
+  if (!confirm('Apagar o servidor de eventos dos equipamentos selecionados? Eles param de enviar eventos e logs.')) return;
+  busy(e.currentTarget, () => applyMonitor({ disable: true }));
+});
+
+// ---------------------------------------------------------------------------
 // Consulta no equipamento
 // ---------------------------------------------------------------------------
 
@@ -986,6 +1103,8 @@ $('#conv-hex').addEventListener('input', renderConverter);
     resetPersonForm();
     resetScheduleForm();
     renderConverter();
+    $('#monitor-form').path.placeholder = state.config.monitorDefaultPath;
+    renderMonitorPreview();
     await loadDevices();
     await loadPeople();
     renderSchedules();

@@ -31,6 +31,11 @@ export function startMockDevice({ login = 'admin', password = 'admin', duplicate
   const LINK_TABLES = new Set(['access_rule_time_zones', 'user_access_rules', 'portal_access_rules']);
   // failNext: [{ object, times, error }] faz create_objects do objeto falhar `times` vezes
   const state = { duplicateErrorFormat, calls: [], failNext: [] };
+  // configurações (get/set_configuration); valores sempre string, como no equipamento
+  const config = { monitor: { hostname: '', port: '', path: 'api/notifications', request_timeout: '5000', alive_interval: '30000', enable_photo_upload: '0', inform_access_event_id: '0' } };
+  state.config = config;
+  // parâmetros que este "firmware" não conhece (simula modelos antigos)
+  state.unknownConfig = new Set();
   const FK_ERROR = { error: 'constraint failed: foreign key constraint failed' };
   // chaves estrangeiras das tabelas de vínculo
   const FOREIGN_KEYS = {
@@ -84,6 +89,25 @@ export function startMockDevice({ login = 'admin', password = 'admin', duplicate
     }
     if (ep === 'user_destroy_image.fcgi') return send(200, {});
     if (ep === 'execute_actions.fcgi') return send(200, {});
+    if (ep === 'get_configuration.fcgi' || ep === 'set_configuration.fcgi') {
+      const b = parse(raw.toString() || '{}');
+      const out = {};
+      for (const [section, params] of Object.entries(b)) {
+        if (!config[section]) return send(400, { error: `Invalid section ${section}` });
+        const names = ep === 'get_configuration.fcgi' ? params : Object.keys(params);
+        const unknown = names.find((n) => !(n in config[section]) || state.unknownConfig.has(n));
+        if (unknown) return send(400, { error: `Invalid parameter ${unknown}` });
+        if (ep === 'set_configuration.fcgi') {
+          for (const [k, v] of Object.entries(params)) {
+            if (typeof v !== 'string') return send(400, { error: `Parameter ${k} must be a string` });
+            config[section][k] = v;
+          }
+        } else {
+          out[section] = Object.fromEntries(params.map((n) => [n, config[section][n]]));
+        }
+      }
+      return send(200, out);
+    }
     if (ep === 'system_information.fcgi') {
       return send(200, {
         uptime: { days: 1, hours: 2, minutes: 3, seconds: 4 },
@@ -157,7 +181,7 @@ export function startMockDevice({ login = 'admin', password = 'admin', duplicate
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => {
       const { port } = server.address();
-      resolve({ host: `127.0.0.1:${port}`, db, sessions, faces, state, close: () => new Promise((r) => server.close(r)) });
+      resolve({ host: `127.0.0.1:${port}`, db, sessions, faces, state, config, close: () => new Promise((r) => server.close(r)) });
     });
   });
 }

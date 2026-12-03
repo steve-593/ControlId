@@ -18,6 +18,7 @@ import { JsonStore } from './store.js';
 import { DeviceRegistry } from './devices.js';
 import { PeopleService, loadDeviceSnapshot, deviceUserToPublic } from './people.js';
 import { loadSystemInfo } from './system.js';
+import { loadMonitorConfig, applyMonitorConfig, MONITOR_EVENTS, DEFAULT_PATH } from './monitor.js';
 import { ScheduleService, loadDeviceSchedules, DAY_KEYS, DEFAULT_SCHEDULE_ID } from './schedules.js';
 import { Router, HttpError, readJsonBody, sendJson, errorToResponse, serveStatic, checkBasicAuth } from './http.js';
 
@@ -88,6 +89,8 @@ function buildRouter(devices, people, schedules) {
     onDuplicate: Object.values(OnDuplicate),
     dayKeys: DAY_KEYS,
     defaultScheduleId: DEFAULT_SCHEDULE_ID,
+    monitorEvents: MONITOR_EVENTS,
+    monitorDefaultPath: DEFAULT_PATH,
   }));
 
   r.get('/api/cards/convert', ({ query }) => describeHex(query.get('hex')));
@@ -131,6 +134,10 @@ function buildRouter(devices, people, schedules) {
   });
 
   r.get('/api/devices/:id/system', ({ params }) => loadSystemInfo(devices.client(params.id)));
+
+  // ---- Eventos (monitor) -----------------------------------------------------
+  r.get('/api/devices/:id/monitor', ({ params }) => loadMonitorConfig(devices.client(params.id)));
+  r.post('/api/monitor', ({ body }) => applyMonitorConfig(devices, requireList(body.deviceIds, 'equipamento'), body));
 
   r.post('/api/devices/:id/import', ({ params }) => people.importFromDevice(params.id));
 

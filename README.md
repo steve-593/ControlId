@@ -63,7 +63,7 @@ $env:HOST="0.0.0.0"; $env:APP_PASSWORD="troque-esta-senha"; npm start
 
 ## O que o sistema faz
 
-A interface tem cinco abas:
+A interface tem sete abas:
 
 | Aba | O que faz |
 |-----|-----------|
@@ -72,6 +72,7 @@ A interface tem cinco abas:
 | **Horários** | Criação de horários de acesso (intervalos por dia da semana e feriados) e envio aos equipamentos. **24 horas** e **Sem acesso** já vêm cadastrados. **Consulta** dos horários gravados em um equipamento, comparando com o cadastro. |
 | **Consulta no equipamento** | Lista os usuários que estão no equipamento, com cartões, tags, QR e PIN; procura o dono de um cartão; importa usuários para o cadastro; exclui usuários do equipamento. |
 | **Conversor de cartão** | Mostra todas as leituras possíveis de um número hexadecimal (Hex, Hex invertido, Wiegand 26/34). |
+| **Eventos** | Define remotamente o servidor que recebe os eventos e os logs de acesso (monitor da Access API, seção `monitor` de `set_configuration.fcgi`): servidor, porta, caminho, tempo limite, sinal de vida, envio da foto do acesso e ID do evento. Aplica em vários equipamentos de uma vez, consulta o que está gravado em cada um e lista as rotas que o equipamento chama (`<caminho>/dao` com os logs de acesso, `door`, `catra_event`, `operation_mode`...). **Desativar envio** apaga o servidor. |
 | **Sistema** | Consulta as informações do equipamento: versão do firmware, número de série, device ID, rede (MAC, IP, máscara, gateway, DNS, porta, HTTPS), modo online, tempo ligado, relógio, licença, uso de armazenamento e RAM e quantidade de cadastros (usuários, cartões, horários...). Campos extras do modelo aparecem em *Outras informações*, e a resposta completa fica disponível em JSON. |
 
 ### Fluxo de uso
@@ -392,6 +393,8 @@ de 2^53. Com `APP_PASSWORD` definida, todas as rotas exigem autenticação bási
 | POST   | `/api/devices/:id/open-door` | `{door}` |
 | POST   | `/api/devices/:id/import` | traz os usuários do equipamento para o cadastro |
 | GET    | `/api/devices/:id/system` | `{info, counts, serverTime}`: `info` é a resposta de `system_information.fcgi` (firmware, serial, device ID, rede, memória...); `counts` é a quantidade de registros por objeto (`null` se o modelo não tiver o objeto) |
+| GET    | `/api/devices/:id/monitor` | `{monitor, url}`: seção `monitor` de `get_configuration.fcgi` (servidor de eventos) e o endereço base que o equipamento chama (`null` sem servidor) |
+| POST   | `/api/monitor` | `{deviceIds[], hostname, port, path, requestTimeout, aliveInterval, enablePhotoUpload, informAccessEventId}` grava o servidor de eventos; `hostname` aceita uma URL inteira; opcionais vazios mantêm o valor do equipamento; `{deviceIds[], disable: true}` apaga o servidor. Devolve `values`, `warnings[]` e `results[]` por equipamento |
 | GET    | `/api/devices/:id/schedules` | horários existentes no equipamento |
 | GET    | `/api/devices/:id/schedules/consult` | horários do equipamento com regras de acesso, nº de usuários e comparação com o cadastro (`local.status`: `igual`/`diferente`, `null` = só no equipamento); `missing[]` = do cadastro e ausentes no equipamento |
 | POST   | `/api/devices/:id/schedules/import` | `{zoneIds[]}` importa para o cadastro horários que estão só no equipamento (vazio = todos); devolve `imported[]` e `skipped[]` |
@@ -505,6 +508,7 @@ erro de duplicidade e falhas programadas (`state.failNext`) para testar as trata
     │   ├── devices.js           cadastro de equipamentos e sessões
     │   ├── people.js            cadastro de usuários, sincronização, importação, tratativa de foreign key
     │   ├── schedules.js         horários e envio ao equipamento
+    │   ├── monitor.js           servidor de eventos e logs do equipamento (aba Eventos)
     │   └── system.js            informações do sistema do equipamento (aba Sistema)
     ├── src/
     │   ├── client.js            cliente da Access API
@@ -528,6 +532,10 @@ erro de duplicidade e falhas programadas (`state.failNext`) para testar as trata
   estendido. Em equipamentos sem esses objetos, a gravação falha e o erro aparece no resultado.
 - **Abrir porta** usa `{action: "door", parameters: "door=N"}`. iDFlex, iDBlock, iDAccess Pro/Nano e iDFace com SecBox
   usam outros parâmetros (`sec_box`); ajuste `openDoor` em `src/client.js` se for o caso.
+- **Eventos:** a documentação do monitor monta o endereço como `http://hostname:porta/caminho` e não cita HTTPS. Uma URL
+  `https://` é aceita (com aviso), mas o equipamento pode chamar em HTTP. A documentação também não descreve uma chave
+  liga/desliga: **Desativar envio** grava o `hostname` vazio. A aplicação só configura o equipamento; o servidor que
+  recebe os POSTs (`/dao`, `/door`...) é de quem integra.
 - A tratativa automática de *foreign key* vale para a sincronização de usuários. Na sincronização só de horários, o
   erro aparece com a mensagem, sem nova tentativa.
 - A interface não tem controle de usuários próprio além da autenticação básica opcional (`APP_USER`/`APP_PASSWORD`).
