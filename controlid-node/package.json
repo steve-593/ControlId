@@ -13,5 +13,6 @@
     "test": "node --test test/client.test.js test/web.test.js",
     "example": "node examples/exportar-usuario.js"
   },
+  "author": "Igor Nascimento",
   "license": "MIT"
 }

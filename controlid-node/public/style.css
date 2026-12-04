@@ -52,6 +52,8 @@ body {
 .tabs button[aria-selected="true"] { background: var(--bg); color: var(--text); font-weight: 600; }
 
 main { padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
+.credits { text-align: center; color: var(--muted); font-size: 12px; padding: 8px 24px 24px; }
+.credits a { color: inherit; }
 .tab { display: none; }
 .tab.active { display: block; }
 

@@ -24,6 +24,7 @@ a resposta original do módulo para investigação.
 - [Testes](#testes)
 - [Estrutura do repositório](#estrutura-do-repositório)
 - [Limitações conhecidas](#limitações-conhecidas)
+- [Autor](#autor)
 
 ---
 
@@ -555,6 +556,14 @@ erro de duplicidade e falhas programadas (`state.failNext`) para testar as trata
   erro aparece com a mensagem, sem nova tentativa.
 - A interface não tem controle de usuários próprio além da autenticação básica opcional (`APP_USER`/`APP_PASSWORD`).
 
+## Autor
+
+Criado e mantido por **Igor Nascimento** ([@steve-593](https://github.com/steve-593)).
+
+Este é um projeto independente, sem vínculo com a Control iD. Ele nasceu para ser uma ferramenta auxiliar no dia a dia
+com os equipamentos, útil tanto para técnicos quanto para quem não é técnico.
+
 ## Licença
 
-[MIT](LICENSE).
+[MIT](LICENSE) © 2026 Igor Nascimento. O uso, a cópia e a modificação são livres, desde que o aviso de copyright e a
+licença sejam mantidos em todas as cópias.
